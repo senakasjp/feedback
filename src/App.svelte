@@ -9574,11 +9574,43 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 												<div class="fw-semibold mb-2">Category mark setup</div>
 												<button type="button" class="btn btn-primary btn-sm" onclick={fillCategoryMarksFromTable} disabled={!rubricCategoryMarks.size || hasPendingParagraphEdit()}><i class="bi bi-table me-1" aria-hidden="true"></i>Fill category marks from table</button>
 												<div class="form-text">Set each category’s maximum marks from the rubric’s Marks column.</div>
+													<details class="mt-2">
+														<summary class="small fw-semibold">Set category marks by hand</summary>
+														<div class="mt-2">{@render categoryAllocationEditor()}</div>
+													</details>
 											</div>
 										{/if}
 										{#if getCurrentMarkSummary().allocationMismatch || getCurrentMarkSummary().invalidCategories.length}
-											<div class="alert alert-warning" role="alert">{getStudentMarkInfo().display}</div>
-										{/if}
+											<div class="alert alert-warning" role="alert">
+													<div>{getStudentMarkInfo().display}</div>
+													{#if getCurrentMarkSummary().allocationMismatch}
+														<div class="mt-2 bg-body rounded p-2">{@render categoryAllocationEditor()}</div>
+													{/if}
+												</div>
+												{/if}
+												{#snippet categoryAllocationEditor()}
+													<table class="table table-sm align-middle mb-2">
+														<thead><tr><th scope="col">Category</th><th scope="col" style="width: 140px;">Max marks</th></tr></thead>
+														<tbody>
+															{#each currentAssessment.categories as category (category.name)}
+																<tr>
+																	<td>{category.name}</td>
+																	<td>
+																		{#if rubricCategoryMarks.has(category.name)}
+																			{rubricCategoryMarks.get(category.name)} <span class="small text-muted">(from rubric)</span>
+																		{:else}
+																			<input type="number" min="0" step="0.5" class="form-control form-control-sm" aria-label={`Maximum marks for ${category.name}`} value={category.allocatedMarks ?? ''} onchange={(e) => updateCategoryAllocatedMarks(category.name, e.currentTarget.value)}>
+																		{/if}
+																	</td>
+																</tr>
+															{/each}
+														</tbody>
+														<tfoot><tr><th scope="row">Sum / Total Marks</th><th>{getAllocatedCategoryTotal()} / {parseMark(currentAssessment?.totalMarks) ?? '—'}</th></tr></tfoot>
+													</table>
+													<button type="button" class="btn btn-outline-primary btn-sm" disabled={getAllocatedCategoryTotal() <= 0 || getAllocatedCategoryTotal() === parseMark(currentAssessment?.totalMarks)} onclick={() => updateTotalMarks(String(getAllocatedCategoryTotal()))}>
+														<i class="bi bi-check2-all me-1" aria-hidden="true"></i>Set Total Marks to {getAllocatedCategoryTotal()}
+													</button>
+												{/snippet}
 										{#if currentAssessment?.categories?.length > 0}
 											<div class="border rounded p-3 bg-light mb-3">
 												{#if currentStudentId}
