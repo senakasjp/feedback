@@ -2494,6 +2494,7 @@
 				if (extractionError) {
 					record.extractionError = extractionError
 				}
+				if (file.webkitRelativePath) record.path = file.webkitRelativePath
 
 				uploadedDocuments.push(record)
 			}

@@ -6,6 +6,7 @@
   import DocxDocument from './DocxDocument.svelte'
   import { readDocxSource, renderDocxSource } from '../utils/docxPreview.js'
   let { assessmentDocuments = [], studentDocuments = [], studentName = '', hasStudent = false, getDocumentTypeLabel, onAttachOriginal } = $props()
+  const MEDIA_SCOPE = 'Student media (path only)'
   let selectedKey = $state('')
   let opening = $state(false)
   let openError = $state('')
@@ -47,7 +48,8 @@
   }
   const documents = $derived([
     ...assessmentDocuments.filter(document => /\.docx$/i.test(document.name || '')).map(document => ({ document, key: `assessment:${document.id}`, scope: 'Assessment reference' })),
-    ...(hasStudent ? studentDocuments.filter(document => /\.docx$/i.test(document.name || '')).map(document => ({ document, key: `student:${document.id}`, scope: 'Student upload' })) : [])
+    ...(hasStudent ? studentDocuments.filter(document => !document.pathOnly && /\.docx$/i.test(document.name || '')).map(document => ({ document, key: `student:${document.id}`, scope: 'Student upload' })) : []),
+    ...(hasStudent ? studentDocuments.filter(document => document.pathOnly).map(document => ({ document, key: `media:${document.id}`, scope: MEDIA_SCOPE })) : [])
   ])
   const selected = $derived(documents.find(item => item.key === selectedKey) ?? documents[0])
 </script>
@@ -68,7 +70,7 @@
     {:else}
       <label for="uploaded-document-select" class="form-label fw-semibold">Choose a document</label>
       <select id="uploaded-document-select" class="form-select mb-3" value={selected?.key} disabled={attaching} onchange={event => { selectedKey = event.currentTarget.value; attachError = '' }}>
-        {#each ['Assessment reference', 'Student upload'] as scope}
+        {#each ['Assessment reference', 'Student upload', MEDIA_SCOPE] as scope}
           {#if documents.some(item => item.scope === scope)}
             <optgroup label={scope}>
               {#each documents.filter(item => item.scope === scope) as item (item.key)}
@@ -81,8 +83,11 @@
       {#if selected}
         <article aria-label={`Content of ${selected.document.name}`}>
           <h3 class="h5 document-name">{selected.document.name}</h3>
-          <p class="small text-muted">{selected.scope} · {getDocumentTypeLabel(selected.document.documentType, selected.scope === 'Student upload' ? 'student' : 'assessment')}</p>
-          {#if selected.document.docxBase64}
+          <p class="small text-muted">{selected.scope} · {getDocumentTypeLabel(selected.document.documentType, selected.scope === 'Assessment reference' ? 'assessment' : 'student')}</p>
+          {#if selected.document.path}<p class="small document-name">Path: <code>{selected.document.path}</code></p>{/if}
+          {#if selected.document.pathOnly}
+            <p class="mb-0"><i class="bi bi-film me-1" aria-hidden="true"></i>Audio or video file. Its content was not uploaded, only its path was recorded.</p>
+          {:else if selected.document.docxBase64}
             <button type="button" class="btn btn-outline-primary btn-sm mb-2" onclick={openInDefaultApp} disabled={opening}>
               <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>{opening ? 'Opening…' : 'Open in default app'}
             </button>
