@@ -3776,12 +3776,6 @@
 		return category.colorMarks ? category.colorMarks[color] : undefined
 	}
 
-	function getCategoryMarkingMode(categoryName) {
-		if (!currentAssessment?.categories || !categoryName) return 'none'
-		const category = currentAssessment.categories.find(cat => cat.name === categoryName)
-		return category?.markingMode || 'none'
-	}
-
 	function updateCategoryColorMark(categoryName, color, markValue) {
 		if (!currentAssessment?.categories || !categoryName || !color) return
 
@@ -8892,29 +8886,6 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 									</h5>
 								</div>
 								<div class="card-body">
-									<!-- Category Marking Mode Display -->
-									<div class="mb-3">
-										<div class="form-label fw-bold">Category Type:</div>
-										{#if selectedCategory}
-											{@const categoryMode = getCategoryMarkingMode(selectedCategory)}
-											<div class="alert alert-light border d-flex align-items-center mb-0">
-												<i class="bi bi-info-circle me-2 text-primary"></i>
-												<div>
-													<strong>{selectedCategory}</strong> uses 
-													<strong>
-														{categoryMode === 'percentage' ? 'percentage' : categoryMode === 'fixed' ? 'fixed' : 'manual'}
-													</strong>
-													marking. Change this in the Categories list above if needed.
-												</div>
-											</div>
-										{:else}
-											<div class="alert alert-info d-flex align-items-center mb-0" role="alert">
-												<i class="bi bi-info-circle me-2"></i>
-												<span>Select a category to view its marking type.</span>
-											</div>
-										{/if}
-									</div>
-
 									<!-- Percentage Mode Instruction -->
 									{#if selectedCategory && currentCategoryMarkingMode === 'percentage'}
 										<div class="alert alert-info d-flex align-items-center mb-3" role="alert">
@@ -9005,7 +8976,7 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 												<option value="lightgreen" style="color: #20c997;">🟢 Light Green</option>
 												<option value="green">🟢 Green</option>
 											</select>
-											<small class="text-muted">Selected: {selectedColor || 'No Color'} ({selectedColor ? getColorHex(selectedColor) : 'None'})</small>
+											<small class="text-muted">Only needed for your own comments. Rubric bands are filled by <strong>Fill All Category Color Bands</strong>.</small>
 										</div>
 
 									<!-- Mark Input for Fixed Mode -->
