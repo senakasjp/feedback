@@ -192,6 +192,7 @@
 	let aiRetrievalMode = $state('')
 	let showAiDraftReviewModal = $state(false)
 	let assigningMarkCategory = $state('')
+	let assignMarkFailures = $state({ studentId: null, items: [] })
 	let categoryMarkRequestId = 0
 	let markJustificationModalCategory = $state('')
 	let aiDraftReviewItems = $state([])
@@ -3064,26 +3065,39 @@
 		const assessmentParagraphs = originalParagraphs.filter(paragraph => paragraph?._source !== 'student')
 		const isCurrent = () => requestId === categoryMarkRequestId && currentView === 'feedback'
 			&& currentSubjectId === context.subjectId && currentAssessmentId === context.assessmentId && currentStudentId === context.studentId
+		const assertUnchanged = () => {
+			if (categoryNames.some((name, index) => categoryMarks[name] !== originalMarks[index])
+				|| originalSelection !== JSON.stringify([...selectedParagraphs]) || submission !== getCombinedStudentSubmissionText()
+				|| JSON.stringify(originalParagraphs) !== JSON.stringify(paragraphs)
+				|| JSON.stringify(assessment) !== JSON.stringify(getCurrentAssessmentForAi())
+				|| JSON.stringify(documents) !== JSON.stringify(getSafeStudentSubmissionDocuments())) {
+				throw new Error('The marks, paragraphs, selection, submission or rubric changed during marking. Assign marks again to use the latest values.')
+			}
+		}
+		assignMarkFailures = { studentId: context.studentId, items: [] }
 		try {
 			const results = []
+			// A failed heading keeps its existing mark and selection; the others are still applied.
+			const failures = []
 			for (const categoryName of categoryNames) {
 				assigningMarkCategory = categoryName
-				const { criterion } = await assignCategoryMark({
-					assessment, categoryName, student: getCurrentStudent(), studentSubmission: submission,
-					studentSubmissionDocuments: documents, assessmentParagraphs,
-					globalSystemInstructions: globalAiSystemInstructions,
-					markingSkills: activeMarkingSkills,
-					answerInstructions: getCombinedAnswerInstructions(categoryName),
-					modelPreference: getCurrentAiModelPreference()
-				})
-				if (!isCurrent()) return
-				if (categoryNames.some((name, index) => categoryMarks[name] !== originalMarks[index])
-					|| originalSelection !== JSON.stringify([...selectedParagraphs]) || submission !== getCombinedStudentSubmissionText()
-					|| JSON.stringify(originalParagraphs) !== JSON.stringify(paragraphs)
-					|| JSON.stringify(assessment) !== JSON.stringify(getCurrentAssessmentForAi())
-					|| JSON.stringify(documents) !== JSON.stringify(getSafeStudentSubmissionDocuments())) {
-					throw new Error('The marks, paragraphs, selection, submission or rubric changed during marking. Assign marks again to use the latest values.')
+				let criterion
+				try {
+					({ criterion } = await assignCategoryMark({
+						assessment, categoryName, student: getCurrentStudent(), studentSubmission: submission,
+						studentSubmissionDocuments: documents, assessmentParagraphs,
+						globalSystemInstructions: globalAiSystemInstructions,
+						markingSkills: activeMarkingSkills,
+						answerInstructions: getCombinedAnswerInstructions(categoryName),
+						modelPreference: getCurrentAiModelPreference()
+					}))
+				} catch (error) {
+					if (!isCurrent()) return
+					failures.push({ categoryName, message: error.message })
+					continue
 				}
+				if (!isCurrent()) return
+				assertUnchanged()
 				const mark = criterion.awarded_mark
 				const candidates = paragraphs.filter(p => paragraphMatchesCategory(p?.text, categoryName))
 				const band = getGradeInfo(mark / getCategoryAllocatedMarks(categoryName) * 100, currentAssessment.percentageRanges || [])
@@ -3093,8 +3107,18 @@
 					}
 					return (p.markInfo?.color || p.color) === band.color
 				})
-				if (!matchingParagraph) throw new Error(`No feedback colour band matches the suggested mark for ${categoryName}. Check its bands before assigning marks.`)
+				if (!matchingParagraph) {
+					failures.push({ categoryName, message: `No feedback colour band matches the suggested mark (${mark}). Check its bands before assigning marks.` })
+					continue
+				}
 				results.push({ categoryName, criterion, candidates, matchingParagraph })
+			}
+			if (results.length) assertUnchanged()
+			assignMarkFailures = { studentId: context.studentId, items: failures }
+			failures.forEach(({ categoryName, message }) => addAppLog('warn', `Assign marks failed for ${categoryName}: ${message}`))
+			if (!results.length) {
+				showSuccessNotification(`Could not assign marks: ${failures.map(item => `${item.categoryName}: ${item.message}`).join(' ')}`)
+				return
 			}
 			const nextSelected = new Set(selectedParagraphs)
 			const nextMarks = { ...categoryMarks }
@@ -3108,9 +3132,12 @@
 			selectedParagraphs = nextSelected
 			categoryMarks = nextMarks
 			categoryMarkJustification = nextJustifications
-			showSuccessNotification(`Marks assigned to ${results.length} heading${results.length === 1 ? '' : 's'} and matching colour bands selected. Review, then save student data.`)
+			showSuccessNotification(`Marks assigned to ${results.length} heading${results.length === 1 ? '' : 's'} and matching colour bands selected.${failures.length ? ` Could not assign marks for ${failures.length} heading${failures.length === 1 ? '' : 's'}: see the list under the button.` : ''} Review, then save student data.`)
 		} catch (error) {
-			if (isCurrent()) showSuccessNotification(`Could not assign marks: ${error.message}`)
+			if (isCurrent()) {
+				addAppLog('warn', `Assign marks stopped: ${error.message}`)
+				showSuccessNotification(`Could not assign marks: ${error.message}`)
+			}
 		} finally {
 			if (requestId === categoryMarkRequestId) assigningMarkCategory = ''
 		}
@@ -9593,6 +9620,16 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 															<i class="bi bi-magic me-1"></i>1. {assigningMarkCategory ? 'Assigning marks…' : 'Assign marks to all headings'}
 														</button>
 														<div class="form-text" role="status">{assigningMarkCategory ? 'Assessing: ' + assigningMarkCategory : 'Assess the submission against each rubric heading, fill its marks box and select the matching colour band.'}</div>
+														{#if !assigningMarkCategory && assignMarkFailures.studentId === currentStudentId && assignMarkFailures.items.length}
+															<div class="alert alert-warning small mt-2 mb-0" role="alert" aria-label="Headings not marked">
+																<div class="fw-semibold mb-1">Not marked. Existing marks for these headings were kept:</div>
+																<ul class="mb-0 ps-3">
+																	{#each assignMarkFailures.items as item (item.categoryName)}
+																		<li><strong>{item.categoryName}:</strong> {item.message}</li>
+																	{/each}
+																</ul>
+															</div>
+														{/if}
 													</div>
 													<button
 														type="button"

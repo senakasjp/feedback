@@ -184,7 +184,7 @@ test('assigns all heading marks and colour bands together and replaces existing 
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('student-evaluation-student-a') || '{}').categoryMarks)).toEqual({ Safety: 8, Other: 9 })
 })
 
-test('failed second heading leaves every existing mark and selection unchanged', async ({ page }) => {
+test('failed second heading keeps its own mark and selection while the first heading is applied', async ({ page }) => {
   const { requests } = await openMarking(page, { Safety: 8, Other: 11 })
   await paragraphCheckbox(page, 'Limited evidence.').check()
   await paragraphCheckbox(page, 'Missing supporting evidence.').check()
@@ -193,15 +193,17 @@ test('failed second heading leaves every existing mark and selection unchanged',
   await safety.fill('2')
   await other.fill('3')
   await page.getByRole('button', { name: 'Assign marks to all headings', exact: true }).click()
-  await expect(page.getByText(/Could not assign marks/)).toBeVisible()
+  const failures = page.getByRole('alert', { name: 'Headings not marked' })
+  await expect(failures).toContainText('Other:')
+  await expect(failures).not.toContainText('Safety:')
   expect(requests).toHaveLength(2)
-  await expect(safety).toHaveValue('2')
+  await expect(safety).toHaveValue('8')
+  await expect(paragraphCheckbox(page, 'Strong measured evidence.')).toBeChecked()
+  await expect(paragraphCheckbox(page, 'Limited evidence.')).not.toBeChecked()
   await expect(other).toHaveValue('3')
-  await expect(paragraphCheckbox(page, 'Limited evidence.')).toBeChecked()
   await expect(paragraphCheckbox(page, 'Missing supporting evidence.')).toBeChecked()
-  await expect(paragraphCheckbox(page, 'Strong measured evidence.')).not.toBeChecked()
   await expect(paragraphCheckbox(page, 'Independent feedback.')).not.toBeChecked()
-  await expect(page.getByRole('button', { name: 'Why this mark?', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Why this mark?', exact: true })).toHaveCount(1)
 })
 
 test('bulk marking does not overwrite a manual edit while results are pending', async ({ page }) => {
@@ -251,7 +253,7 @@ for (const mark of [0, 8]) {
     const input = page.getByRole('spinbutton', { name: 'Marks for Safety', exact: true })
     await input.fill('3')
     await page.getByRole('button', { name: 'Assign marks for Safety', exact: true }).click()
-    await expect(page.getByText(/rationale and explanation of gaps are mandatory/)).toBeVisible()
+    await expect(page.getByRole('alert', { name: 'Headings not marked' })).toContainText(/rationale and explanation of gaps are mandatory/)
     await expect(input).toHaveValue('3')
     await expect(page.getByRole('region', { name: 'Mark rationale for Safety', exact: true })).toHaveCount(0)
   })
