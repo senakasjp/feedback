@@ -16,7 +16,7 @@
 	import AboutModal from './lib/AboutModal.svelte'
 	import UploadedDocuments from './lib/UploadedDocuments.svelte'
 	import { readDocxSource } from './utils/docxPreview.js'
-	import { STUDENT_UPLOAD_ACCEPT, filterStudentUploadFiles } from './utils/studentUploadFiles.js'
+	import { STUDENT_UPLOAD_ACCEPT, filterStudentUploadFiles, getStudentUploadPath } from './utils/studentUploadFiles.js'
 	
 	// Import utility functions
 	import { getColorBadgeClass, getColorHex, cleanParagraphTextForDisplay, extractKnowledgeArea, getSectionOrder, generateId, ensureParagraphsHaveIds, ensureCategoriesHaveOrder, extractMainTextFromParagraph, reconstructParagraphText, stripHtmlTags, bulletiseFeedbackPoints } from './utils/helpers.js'
@@ -2430,11 +2430,11 @@
 			return
 		}
 
-		const { kept: files, skipped } = filterStudentUploadFiles(Array.from(input?.files || []))
-		if (skipped.length > 0 && files.length === 0) {
+		const { kept: files, media: mediaFiles, skipped } = filterStudentUploadFiles(Array.from(input?.files || []))
+		if (skipped.length > 0 && files.length === 0 && mediaFiles.length === 0) {
 			showSuccessNotification(`⚠️ No supported files found. Use DOCX, PPTX, TXT, MD, HTML, CSV, or JSON.`)
 		}
-		if (files.length === 0) {
+		if (files.length === 0 && mediaFiles.length === 0) {
 			if (input) input.value = ''
 			return
 		}
@@ -2447,7 +2447,7 @@
 			showSuccessNotification(`⚠️ PDF uploads are not supported for student submissions - please use DOCX, PPTX, TXT, MD, HTML, CSV, or JSON instead. Skipped: ${pdfFiles.map(file => file.name).join(', ')}`)
 		}
 		const nonPdfFiles = files.filter(file => !pdfFiles.includes(file))
-		if (nonPdfFiles.length === 0) {
+		if (nonPdfFiles.length === 0 && mediaFiles.length === 0) {
 			if (input) input.value = ''
 			return
 		}
@@ -2456,6 +2456,19 @@
 		try {
 			const uploadedDocuments = []
 			let extractionFailures = 0
+			// Audio and video are never read or stored, only their path is recorded.
+			for (const file of mediaFiles) {
+				const path = getStudentUploadPath(file)
+				const record = createUploadedDocumentRecord({
+					file,
+					extractedText: `Media file (content not uploaded): ${path}`,
+					documentType: selectedStudentDocumentType,
+					scope: 'student'
+				})
+				record.path = path
+				record.pathOnly = true
+				uploadedDocuments.push(record)
+			}
 			for (const file of nonPdfFiles) {
 				let extractedText = ''
 				let docxBase64 = ''
@@ -9467,7 +9480,11 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 																<div class="list-group-item d-flex flex-column flex-lg-row justify-content-between gap-2 align-items-lg-start">
 																	<div>
 																		<div class="fw-semibold">{document.name}</div>
-																		<div class="small text-muted">{getDocumentTypeLabel(document.documentType, 'student')} | {document.extractedText ? document.extractedText.length.toLocaleString() : 0} characters</div>
+																		{#if document.pathOnly}
+																			<div class="small text-muted"><i class="bi bi-film"></i> Media, path only: {document.path}</div>
+																		{:else}
+																			<div class="small text-muted">{getDocumentTypeLabel(document.documentType, 'student')} | {document.extractedText ? document.extractedText.length.toLocaleString() : 0} characters</div>
+																		{/if}
 																	</div>
 																	<button class="btn btn-outline-danger btn-sm" type="button" aria-label={`Remove ${document.name}`} onclick={() => removeStudentSubmissionDocument(document.id)}>
 																		<i class="bi bi-trash"></i>
