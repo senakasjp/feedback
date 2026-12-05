@@ -184,32 +184,51 @@ const PROVIDERS = {
     label: 'Anthropic',
     envApiKey: import.meta.env.VITE_ANTHROPIC_API_KEY,
     chatUrl: 'https://api.anthropic.com/v1/messages',
-    headers(apiKey) {
+    headers(apiKey, model = '') {
       return {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true'
+        'anthropic-dangerous-direct-browser-access': 'true',
+        ...(supportsClaudeFallback(model) ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {})
       }
     },
-    buildBody({ model, messages, temperature, maxTokens }) {
+    // Current Claude models reject temperature, and their thinking shares max_tokens with the answer,
+    // so the small per-call limits used for GPT would cut replies short.
+    buildBody({ model, messages, maxTokens, reasoningEffort }) {
       const { systemText, turns } = splitSystemAndTurns(messages)
       return {
         model,
         system: systemText || undefined,
         messages: turns,
-        temperature,
-        max_tokens: maxTokens
+        max_tokens: Math.max(maxTokens || 0, CLAUDE_MIN_MAX_TOKENS),
+        ...(reasoningEffort && supportsClaudeEffort(model) ? { output_config: { effort: reasoningEffort } } : {}),
+        ...(supportsClaudeFallback(model) ? { fallbacks: 'default' } : {})
       }
     },
     parseResponse(data) {
       const text = Array.isArray(data?.content)
-        ? data.content.map(part => part?.text || '').filter(Boolean).join('\n').trim()
+        ? data.content.filter(part => part?.type === 'text').map(part => part.text || '').filter(Boolean).join('\n').trim()
         : ''
       const stopReason = data?.stop_reason || ''
+      if (stopReason === 'refusal') {
+        throw new Error(`Claude declined this request${data?.stop_details?.explanation ? `: ${data.stop_details.explanation}` : '.'}`)
+      }
       return { text, finishReason: stopReason === 'max_tokens' ? 'length' : (stopReason ? 'stop' : ''), raw: data }
     }
   }
+}
+
+const CLAUDE_MIN_MAX_TOKENS = 16000
+
+// Haiku 4.5 rejects the effort setting; the other listed Claude models accept it.
+function supportsClaudeEffort(model = '') {
+  return /^claude-/.test(model) && !/^claude-haiku-4/.test(model)
+}
+
+// Server-side refusal fallback ("default" routing) applies to Opus 5.5 and Sonnet 5.5.
+function supportsClaudeFallback(model = '') {
+  return model === 'claude-opus-5-5' || model === 'claude-sonnet-5-5'
 }
 
 export const DEFAULT_PROVIDER_ID = 'openai'
@@ -244,7 +263,7 @@ export async function callChatCompletion({ providerId = DEFAULT_PROVIDER_ID, mod
   try {
     response = await fetch(provider.chatUrl, {
       method: 'POST',
-      headers: provider.headers(apiKey),
+      headers: provider.headers(apiKey, model),
       body: JSON.stringify(provider.buildBody({ model, messages: adaptedMessages, temperature, maxTokens, reasoningEffort }))
     })
   } catch (error) {

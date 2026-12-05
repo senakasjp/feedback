@@ -21,9 +21,13 @@ export const AI_CHAT_MODEL_OPTIONS = [
   { value: 'gpt-5.2', label: 'GPT-5.2', provider: 'openai' },
   { value: 'gpt-5.1-codex-max', label: 'GPT-5.1-Codex-Max', provider: 'openai' },
   { value: 'gpt-5.1-codex-mini', label: 'GPT-5.1-Codex-Mini', provider: 'openai' },
-  { value: 'claude-opus-4-8', label: 'Claude Opus 4.8', provider: 'anthropic' },
-  { value: 'claude-sonnet-5', label: 'Claude Sonnet 5', provider: 'anthropic' },
-  { value: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5', provider: 'anthropic' }
+  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', provider: 'anthropic' },
+  { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', provider: 'anthropic' },
+  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'anthropic' },
+  // Older models stay listed so a saved selection keeps working.
+  { value: 'claude-opus-4-8', label: 'Claude Opus 4.8 (older)', provider: 'anthropic' },
+  { value: 'claude-sonnet-5', label: 'Claude Sonnet 5 (older)', provider: 'anthropic' },
+  { value: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5 (older)', provider: 'anthropic' }
 ]
 
 export function getModelsForProvider(provider = DEFAULT_AI_PROVIDER) {
@@ -56,7 +60,7 @@ export function sanitizeAiChatModel(model = '') {
 export function getSupportedReasoningEfforts(model = '') {
   const normalizedModel = sanitizeAiChatModel(model).toLowerCase()
 
-  if (normalizedModel.startsWith('gpt-5')) {
+  if (normalizedModel.startsWith('gpt-5') || (normalizedModel.startsWith('claude-') && !normalizedModel.startsWith('claude-haiku-4'))) {
     return AI_REASONING_EFFORT_OPTIONS.map(option => option.value)
   }
 
