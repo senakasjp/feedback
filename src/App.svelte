@@ -18,6 +18,7 @@
 	import { readDocxSource } from './utils/docxPreview.js'
 	import { STUDENT_UPLOAD_ACCEPT, filterStudentUploadFiles, getStudentUploadPath } from './utils/studentUploadFiles.js'
 	import { rememberMediaFile } from './utils/mediaSession.js'
+	import { buildPointFormHtml, LIST_MARKER } from './utils/pdfPointForm.js'
 	
 	// Import utility functions
 	import { getColorBadgeClass, getColorHex, cleanParagraphTextForDisplay, extractKnowledgeArea, getSectionOrder, generateId, ensureParagraphsHaveIds, ensureCategoriesHaveOrder, extractMainTextFromParagraph, reconstructParagraphText, stripHtmlTags, bulletiseFeedbackPoints } from './utils/helpers.js'
@@ -6295,6 +6296,21 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 		return groupedParagraphs
 	}
 
+	// A report line like "Name:" is a category heading only when Name is a real category: a group
+	// name, the exact prefix a paragraph is stored with, or the "Other" fallback. A comment line
+	// such as "Strengths:" or "Note:" stays part of the feedback.
+	function isReportCategoryHeading(name) {
+		const target = normalizeCategoryName(name)
+		if (!target) return false
+		if (target === normalizeCategoryName('Other')) return true
+		return groupedParagraphs.some(group => normalizeCategoryName(group.category) === target
+			|| Object.values(group.knowledgeAreas || {}).flat().some(paragraph => {
+				const text = String(paragraph?.fullText || paragraph?.text || '')
+				const splitAt = text.indexOf(': ')
+				return splitAt > 0 && normalizeCategoryName(text.slice(0, splitAt)) === target
+			}))
+	}
+
 	function buildParagraphInfoIndex() {
 		const index = {}
 		groupedParagraphs.forEach(group => {
@@ -6915,55 +6931,6 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 		const htmlContent = normalizeHtmlQuotes(String(selectedHtmlText || '')).trim()
 		if (!htmlContent) return startY
 
-		// Point form for the formatted path too: the feedback arrives as flat lines where each
-		// category heading ends with ":" and every following line is one feedback point. Rebuild
-		// that structure as a heading plus a bullet list so both export paths look the same.
-		const buildPointFormHtml = (value) => {
-			const escapeText = (text) => String(text || '')
-				.replace(/&/g, '&amp;')
-				.replace(/</g, '&lt;')
-				.replace(/>/g, '&gt;')
-			const flattened = String(value || '')
-				.replace(/<\/(p|div|li)>/gi, '\n')
-				.replace(/<(p|div|li)\b[^>]*>/gi, '\n')
-				.replace(/<\/?(ul|ol)\b[^>]*>/gi, '')
-			const lines = flattened.split('\n')
-			const out = []
-			let listOpen = false
-			const closeList = () => {
-				if (listOpen) {
-					out.push('</ul>')
-					listOpen = false
-				}
-			}
-			lines.forEach((rawLine) => {
-				const plain = rawLine
-					.replace(/<br\s*\/?>/gi, ' ')
-					.replace(/<[^>]*>/g, '')
-					.replace(/&nbsp;/gi, ' ')
-					.replace(/&amp;/gi, '&')
-					.trim()
-				if (!plain) {
-					closeList()
-					return
-				}
-				const isHeading = /^(.+?):(?:\s*\[(.+?)\])?$/.test(plain)
-				if (isHeading) {
-					closeList()
-					out.push(`<p class="pdf-point-heading">${escapeText(plain)}</p>`)
-					return
-				}
-				if (!listOpen) {
-					out.push('<ul class="pdf-points">')
-					listOpen = true
-				}
-				const contentHtml = rawLine.trim().replace(/^(?:[•▪◦‣·*]+|[-–—])\s+/, '')
-				out.push(`<li>${contentHtml}</li>`)
-			})
-			closeList()
-			return out.join('')
-		}
-
 		const pageHeight = doc.internal.pageSize.getHeight()
 		const pxPerMm = 96 / 25.4
 		const maxContentWidthMm = pageWidth - (margin * 2)
@@ -6984,7 +6951,7 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 		container.style.color = '#000000'
 		container.style.backgroundColor = '#ffffff'
 		container.style.padding = '0'
-		container.innerHTML = buildPointFormHtml(htmlContent)
+		container.innerHTML = buildPointFormHtml(htmlContent, isReportCategoryHeading)
 
 		const styleElement = document.createElement('style')
 		styleElement.textContent = `
@@ -6993,6 +6960,7 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 			.pdf-feedback-html br { line-height: 1.35; }
 			.pdf-feedback-html .pdf-point-heading { font-weight: 700; margin: 12px 0 4px 0; }
 			.pdf-feedback-html .pdf-point-heading:first-child { margin-top: 0; }
+			.pdf-feedback-html .pdf-point-text { margin: 0 0 5px 0; }
 			.pdf-feedback-html ul.pdf-points { margin: 0 0 4px 0; padding-left: 18px; list-style: disc outside; }
 			.pdf-feedback-html ul.pdf-points li { margin: 0 0 5px 0; padding-left: 2px; line-height: 1.35; }
 		`
@@ -7540,7 +7508,7 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 			const match = String(lineValue || '').trim().match(/^(.+?):(?:\s*\[(.+?)\])?\s*$/)
 			if (!match) return null
 			const category = (match[1] || '').trim()
-			if (!category) return null
+			if (!category || !isReportCategoryHeading(category)) return null
 			const suffix = (match[2] || '').trim()
 			return {
 				category,
@@ -7744,13 +7712,14 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 			} else {
 				if (skipCurrentCategory) continue
 				if (paragraphsToSkip.has(normalizeLine(line))) continue
-				// Point form: every feedback paragraph is drawn as one bullet with a hanging indent,
-				// so wrapped text lines up under the point instead of running back to the margin.
-				const bulletIndent = 5
-				const bulletTextWidth = Math.max(20, contentMaxLineWidth - bulletIndent)
+				// Only a line that carries its own list marker in the comment box is drawn as a bullet,
+				// with a hanging indent. Unmarked lines such as "Strengths" print as plain text.
 				const pointText = stripLeadingListMarker(trimmedLine)
 				if (!pointText) continue
-				let bulletDrawn = false
+				const isPoint = LIST_MARKER.test(trimmedLine)
+				const bulletIndent = isPoint ? 5 : 0
+				const bulletTextWidth = Math.max(20, contentMaxLineWidth - bulletIndent)
+				let bulletDrawn = !isPoint
 				const wrappedLines = doc.splitTextToSize(pointText, bulletTextWidth)
 				wrappedLines.forEach((wrappedLine) => {
 					if (yPosition > pageHeightBody - margin) {
