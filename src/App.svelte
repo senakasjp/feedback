@@ -16,6 +16,7 @@
 	import AboutModal from './lib/AboutModal.svelte'
 	import UploadedDocuments from './lib/UploadedDocuments.svelte'
 	import { readDocxSource } from './utils/docxPreview.js'
+	import { STUDENT_UPLOAD_ACCEPT, filterStudentUploadFiles } from './utils/studentUploadFiles.js'
 	
 	// Import utility functions
 	import { getColorBadgeClass, getColorHex, cleanParagraphTextForDisplay, extractKnowledgeArea, getSectionOrder, generateId, ensureParagraphsHaveIds, ensureCategoriesHaveOrder, extractMainTextFromParagraph, reconstructParagraphText, stripHtmlTags, bulletiseFeedbackPoints } from './utils/helpers.js'
@@ -2429,8 +2430,14 @@
 			return
 		}
 
-		const files = Array.from(input?.files || [])
-		if (files.length === 0) return
+		const { kept: files, skipped } = filterStudentUploadFiles(Array.from(input?.files || []))
+		if (skipped.length > 0 && files.length === 0) {
+			showSuccessNotification(`⚠️ No supported files found. Use DOCX, PPTX, TXT, MD, HTML, CSV, or JSON.`)
+		}
+		if (files.length === 0) {
+			if (input) input.value = ''
+			return
+		}
 
 		// PDF text extraction is text-layer-only (no OCR fallback for scanned pages) and was the
 		// least reliable path for getting a student's full submission into AI analysis - require
@@ -9431,11 +9438,24 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 																id="studentDocumentUpload"
 																type="file"
 																class="form-control form-control-sm"
-																accept=".docx,.pptx,.txt,.md,.html,.htm,.csv,.json"
+																accept={STUDENT_UPLOAD_ACCEPT}
 														multiple
 														onchange={handleStudentSubmissionUpload}
 														disabled={!currentStudentId || uploadingStudentDocument}
 													>
+												</div>
+												<div class="col-md-8 offset-md-4">
+													<label for="studentFolderUpload" class="form-label fw-bold small">Or Upload a Folder</label>
+													<input
+														id="studentFolderUpload"
+														type="file"
+														class="form-control form-control-sm"
+														webkitdirectory
+														multiple
+														onchange={handleStudentSubmissionUpload}
+														disabled={!currentStudentId || uploadingStudentDocument}
+													>
+													<div class="form-text">Adds every supported document in the folder and its subfolders.</div>
 												</div>
 											</div>
 											{#if !currentStudentId}
