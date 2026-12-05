@@ -17,6 +17,7 @@
 	import UploadedDocuments from './lib/UploadedDocuments.svelte'
 	import { readDocxSource } from './utils/docxPreview.js'
 	import { STUDENT_UPLOAD_ACCEPT, filterStudentUploadFiles, getStudentUploadPath } from './utils/studentUploadFiles.js'
+	import { rememberMediaFile } from './utils/mediaSession.js'
 	
 	// Import utility functions
 	import { getColorBadgeClass, getColorHex, cleanParagraphTextForDisplay, extractKnowledgeArea, getSectionOrder, generateId, ensureParagraphsHaveIds, ensureCategoriesHaveOrder, extractMainTextFromParagraph, reconstructParagraphText, stripHtmlTags, bulletiseFeedbackPoints } from './utils/helpers.js'
@@ -2467,6 +2468,7 @@
 				})
 				record.path = path
 				record.pathOnly = true
+				rememberMediaFile(record.id, file)
 				uploadedDocuments.push(record)
 			}
 			for (const file of nonPdfFiles) {

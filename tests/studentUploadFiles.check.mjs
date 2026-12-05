@@ -22,3 +22,13 @@ assert.deepEqual(skipped.map(f => f.name), ['.DS_Store', '~$Report.docx', 'photo
 assert.equal(getStudentUploadPath(media[0]), 'Alice/videos/demo.MOV')
 assert.equal(getStudentUploadPath(media[1]), 'viva.m4a')
 console.log('studentUploadFiles: ok')
+
+const { rememberMediaFile, getMediaFile, isAudioDocument } = await import('../src/utils/mediaSession.js')
+assert.equal(isAudioDocument({ name: 'viva.M4A' }), true)
+assert.equal(isAudioDocument({ name: 'clip', mimeType: 'audio/mpeg' }), true)
+assert.equal(isAudioDocument({ name: 'demo.mov', mimeType: 'video/quicktime' }), false)
+const clip = { name: 'demo.mov' }
+rememberMediaFile('student-1', clip)
+assert.equal(getMediaFile('student-1'), clip)
+assert.equal(getMediaFile('missing'), null)
+console.log('mediaSession: ok')

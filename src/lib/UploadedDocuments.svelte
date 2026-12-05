@@ -5,6 +5,7 @@
   onDestroy(() => { active = false })
   import DocxDocument from './DocxDocument.svelte'
   import { readDocxSource, renderDocxSource } from '../utils/docxPreview.js'
+  import { getMediaFile, isAudioDocument } from '../utils/mediaSession.js'
   let { assessmentDocuments = [], studentDocuments = [], studentName = '', hasStudent = false, getDocumentTypeLabel, onAttachOriginal } = $props()
   const MEDIA_SCOPE = 'Student media (path only)'
   let selectedKey = $state('')
@@ -52,6 +53,30 @@
     ...(hasStudent ? studentDocuments.filter(document => document.pathOnly).map(document => ({ document, key: `media:${document.id}`, scope: MEDIA_SCOPE })) : [])
   ])
   const selected = $derived(documents.find(item => item.key === selectedKey) ?? documents[0])
+
+  // Media plays from the user's own file through a temporary blob URL. Nothing is stored.
+  let located = $state({})
+  let mediaUrl = $state('')
+  let mediaError = $state('')
+  $effect(() => {
+    const document = selected?.document
+    const file = document?.pathOnly ? (located[document.id] || getMediaFile(document.id)) : null
+    mediaError = ''
+    if (!file) { mediaUrl = ''; return }
+    const url = URL.createObjectURL(file)
+    mediaUrl = url
+    return () => URL.revokeObjectURL(url)
+  })
+  function locateMedia(event) {
+    const file = event.currentTarget.files?.[0]
+    const target = selected?.document
+    if (!file || !target) return
+    if (file.name.toLowerCase() !== target.name.toLowerCase()) {
+      mediaError = `Choose the file named ${target.name}.`
+      return
+    }
+    located = { ...located, [target.id]: file }
+  }
 </script>
 
 <section class="card document-viewer" aria-label="DOCX viewer">
@@ -86,7 +111,20 @@
           <p class="small text-muted">{selected.scope} · {getDocumentTypeLabel(selected.document.documentType, selected.scope === 'Assessment reference' ? 'assessment' : 'student')}</p>
           {#if selected.document.path}<p class="small document-name">Path: <code>{selected.document.path}</code></p>{/if}
           {#if selected.document.pathOnly}
-            <p class="mb-0"><i class="bi bi-film me-1" aria-hidden="true"></i>Audio or video file. Its content was not uploaded, only its path was recorded.</p>
+            <p><i class="bi bi-film me-1" aria-hidden="true"></i>Audio or video file. Its content was not uploaded, only its path was recorded.</p>
+            {#if mediaUrl}
+              {#if isAudioDocument(selected.document)}
+                <audio class="w-100" controls src={mediaUrl} onerror={() => { mediaError = 'This format cannot play here. Open it from its folder instead.' }}></audio>
+              {:else}
+                <!-- svelte-ignore a11y_media_has_caption -->
+                <video class="media-player" controls src={mediaUrl} onerror={() => { mediaError = 'This format cannot play here. Open it from its folder instead.' }}></video>
+              {/if}
+            {:else}
+              <label for="locate-media" class="form-label fw-semibold">Choose the file to play</label>
+              <input id="locate-media" type="file" class="form-control" accept="audio/*,video/*" onchange={locateMedia} />
+              <p class="small text-muted mt-1">The file plays from your disk and is not saved in the app.</p>
+            {/if}
+            {#if mediaError}<p role="alert" class="text-danger mt-2">{mediaError}</p>{/if}
           {:else if selected.document.docxBase64}
             <button type="button" class="btn btn-outline-primary btn-sm mb-2" onclick={openInDefaultApp} disabled={opening}>
               <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>{opening ? 'Opening…' : 'Open in default app'}
@@ -109,6 +147,7 @@
 
 <style>
   .document-viewer { min-width: 0; }
+  .media-player { width: 100%; max-height: 70vh; background: #000; border-radius: var(--ui-radius-sm); }
   .document-name, .document-text { overflow-wrap: anywhere; }
   .document-text {
     white-space: pre-wrap;
