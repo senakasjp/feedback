@@ -4479,6 +4479,12 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 		return Number(total.toPrecision(15))
 	}
 
+	// True while any category has no maximum or the categories do not add up to Total Marks.
+	function isCategoryMarkSetupIncomplete() {
+		const categories = getCurrentAssessmentForMarking().categories || []
+		return categories.some((category) => !(parseMark(category.allocatedMarks) > 0)) || getAllocatedCategoryTotal() !== parseMark(currentAssessment?.totalMarks)
+	}
+
 	async function fillCategoryMarksFromTable() {
 		if (!currentAssessment || !rubricCategoryMarks.size) return
 		if (hasPendingParagraphEdit()) {
@@ -9574,8 +9580,8 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 												<div class="fw-semibold mb-2">Category mark setup</div>
 												<button type="button" class="btn btn-primary btn-sm" onclick={fillCategoryMarksFromTable} disabled={!rubricCategoryMarks.size || hasPendingParagraphEdit()}><i class="bi bi-table me-1" aria-hidden="true"></i>Fill category marks from table</button>
 												<div class="form-text">Set each category’s maximum marks from the rubric’s Marks column.</div>
-													<details class="mt-2">
-														<summary class="small fw-semibold">Set category marks by hand</summary>
+													<details class="mt-2" open={isCategoryMarkSetupIncomplete()}>
+														<summary class="small fw-semibold">Set category marks by hand{#if isCategoryMarkSetupIncomplete()}<span class="text-warning-emphasis fw-normal ms-2"><i class="bi bi-exclamation-triangle-fill me-1" aria-hidden="true"></i>Category marks or total marks are missing</span>{/if}</summary>
 														<div class="mt-2">{@render categoryAllocationEditor()}</div>
 													</details>
 											</div>
