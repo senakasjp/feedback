@@ -194,7 +194,10 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		if (!marks?.hasMarks) return 'No marks entered.';
 		if (marks.invalidCategories?.length) return `Invalid mark in: ${marks.invalidCategories.join(', ')}.`;
 		if (marks.maximum !== null && marks.total > marks.maximum) return `Total ${marks.total} is above the maximum ${marks.maximum}.`;
-		return 'Some categories have no mark yet.';
+		const unmarked = (getAssessmentForMarking(assessment).categories || [])
+			.filter((c) => (parseMark(c.allocatedMarks) > 0 || c.markingMode === 'fixed') && parseMark(marks.categoryMarks?.[c.name]) === null)
+			.map((c) => c.name);
+		return unmarked.length ? `No mark yet in: ${unmarked.join(', ')}.` : 'Some categories have no mark yet.';
 	}
 
 	function toggleTableAssessment(assessmentId: string, show: boolean) {
