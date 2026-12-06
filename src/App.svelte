@@ -8510,6 +8510,8 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 												}}
 												placeholder="&lt;table&gt;...&lt;/table&gt;"
 											></textarea>
+										{/if}
+											<!-- The mapping tables stay visible while the HTML box is hidden. -->
 											{#if tableRowLabels.length}
 												<div class="mt-3">
 													<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
@@ -8647,7 +8649,6 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 													</div>
 												</div>
 											{/if}
-					{/if}
 						</div>
 				</div>
 			</div>
