@@ -195,6 +195,17 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	);
 	let showColumnDropdown = $state(false);
 	let columnDropdownContainer = $state<HTMLElement | null>(null);
+	// On-screen table only. Total and Final Grade still use every assessment.
+	let hiddenTableAssessmentIds = $state<string[]>([]);
+	let tableAssessments = $derived(assessments.filter((a) => !hiddenTableAssessmentIds.includes(a.id)));
+	let showAssessmentDropdown = $state(false);
+	let assessmentDropdownContainer = $state<HTMLElement | null>(null);
+
+	function toggleTableAssessment(assessmentId: string, show: boolean) {
+		hiddenTableAssessmentIds = show
+			? hiddenTableAssessmentIds.filter((id) => id !== assessmentId)
+			: [...hiddenTableAssessmentIds, assessmentId];
+	}
 
 	function getHiddenColumnsMap() {
 		const map = new Map<string, string>();
@@ -244,6 +255,18 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 			const target = event.target as Node | null;
 			if (target && !columnDropdownContainer.contains(target)) {
 				closeColumnDropdown();
+			}
+		}
+
+		document.addEventListener('click', handleDocumentClick);
+		return () => document.removeEventListener('click', handleDocumentClick);
+	});
+
+	$effect(() => {
+		function handleDocumentClick(event: MouseEvent) {
+			const target = event.target as Node | null;
+			if (showAssessmentDropdown && target && !assessmentDropdownContainer?.contains(target)) {
+				showAssessmentDropdown = false;
 			}
 		}
 
@@ -1836,6 +1859,44 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 										{/if}
 									</div>
 								</div>
+								<div class="dropdown flex-shrink-0" bind:this={assessmentDropdownContainer}>
+									<button
+										class="btn btn-outline-primary btn-sm dropdown-toggle w-100 w-lg-auto"
+										type="button"
+										id="tableAssessmentDropdown"
+										aria-expanded={showAssessmentDropdown}
+										aria-haspopup="true"
+										title="Choose which assessments show in this table"
+										onclick={(event) => { event.stopPropagation(); showAssessmentDropdown = !showAssessmentDropdown; }}
+									>
+										<i class="bi bi-clipboard-check me-1"></i>Assessments ({tableAssessments.length}/{assessments.length})
+									</button>
+									<div
+										class="dropdown-menu dropdown-menu-end p-3 shadow"
+										class:show={showAssessmentDropdown}
+										aria-labelledby="tableAssessmentDropdown"
+										aria-hidden={!showAssessmentDropdown}
+										style="min-width: 260px; max-height: 320px; overflow-y: auto; z-index: 1100;"
+									>
+										<p class="text-muted small mb-2">Check the assessments to show in the table.</p>
+										<div class="d-flex gap-2 mb-2">
+											<button type="button" class="btn btn-link btn-sm p-0" onclick={() => (hiddenTableAssessmentIds = [])}>All</button>
+											<button type="button" class="btn btn-link btn-sm p-0" onclick={() => (hiddenTableAssessmentIds = assessments.map((a) => a.id))}>None</button>
+										</div>
+										{#each assessments as assessment (assessment.id)}
+											<div class="form-check mb-2">
+												<input
+													class="form-check-input"
+													type="checkbox"
+													id={`table-assessment-${assessment.id}`}
+													checked={!hiddenTableAssessmentIds.includes(assessment.id)}
+													onchange={(event) => toggleTableAssessment(assessment.id, (event.target as HTMLInputElement).checked)}
+												>
+												<label class="form-check-label small" for={`table-assessment-${assessment.id}`}>{assessment.name}</label>
+											</div>
+										{/each}
+									</div>
+								</div>
 								<div class="btn-group" role="group">
 									<!-- Test button - always enabled -->
 									<button 
@@ -1864,7 +1925,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											<th scope="col" class="sticky-top">
 												<i class="bi bi-person me-2"></i>Student
 											</th>
-								{#each assessments as assessment (assessment.id)}
+								{#each tableAssessments as assessment (assessment.id)}
 												<th scope="col" class="text-center sticky-top" colspan="2">
 													<div class="d-flex flex-column align-items-center">
 														<i class="bi bi-clipboard-check me-1"></i>
@@ -1883,7 +1944,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											<th scope="col" class="sticky-top">
 												<!-- Empty for student column -->
 											</th>
-{#each assessments as assessment (assessment.id)}
+{#each tableAssessments as assessment (assessment.id)}
 												<th scope="col" class="text-center sticky-top">
 													<small class="text-muted">Marks</small>
 												</th>
@@ -1995,7 +2056,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 														</div>
 													</div>
 												</td>
-								{#each assessments as assessment (assessment.id)}
+								{#each tableAssessments as assessment (assessment.id)}
 									{@const marks = getStudentMarks(student.id, assessment.id)}
 									{@const weighted = getWeightedMarks(student.id, assessment.id)}
 									{@const maxRawMarks = getMaxPossibleRawMarks(assessment.id)}
