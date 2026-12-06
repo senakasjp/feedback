@@ -129,7 +129,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	let hiddenColumnsInput = $state('');
 	let hiddenColumnsSet = $derived(buildHiddenColumnSet(hiddenColumnsInput));
 	let studentSummaryCache = $derived.by(() => buildStudentSummaryCache());
-	// Table filter. Total and Final Grade still use every assessment.
+	// Table filter. Total and Final Grade use only the ticked assessments.
 	let hiddenTableAssessmentIds = $state<string[]>([]);
 	let tableAssessments = $derived(assessments.filter((a) => !hiddenTableAssessmentIds.includes(a.id)));
 	// Excluded students stay in the subject and keep their marks; they only leave the table and exports.
@@ -151,6 +151,51 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 				? 'No assessments selected'
 				: tableAssessments.map((a) => a.name).join(', ')
 	);
+
+	// Remember the ticked assessments and excluded students per subject.
+	let viewPrefsLoadedFor = '';
+	$effect(() => {
+		const key = `marks-table-view-${subjectId}`;
+		let saved: { hiddenAssessmentIds?: string[]; excludedStudentIds?: string[] } = {};
+		try {
+			saved = JSON.parse(localStorage.getItem(key) || '{}');
+		} catch {
+			saved = {};
+		}
+		hiddenTableAssessmentIds = Array.isArray(saved.hiddenAssessmentIds) ? saved.hiddenAssessmentIds : [];
+		excludedStudentIds = Array.isArray(saved.excludedStudentIds) ? saved.excludedStudentIds : [];
+		viewPrefsLoadedFor = String(subjectId);
+	});
+	$effect(() => {
+		const value = JSON.stringify({ hiddenAssessmentIds: hiddenTableAssessmentIds, excludedStudentIds });
+		if (viewPrefsLoadedFor !== String(subjectId)) return;
+		try {
+			localStorage.setItem(`marks-table-view-${subjectId}`, value);
+		} catch {
+			// Storage unavailable: the view still works, it just is not remembered.
+		}
+	});
+
+	// Why an assessment can never give a %: set-up problems, not student marks.
+	function getAssessmentSetupIssue(assessment): string {
+		const setup = getMarkSummary(getAssessmentForMarking(assessment), {});
+		if (setup.maximum === null) return 'No total marks set for this assessment.';
+		if (setup.allocationMismatch) {
+			const allocated = (assessment.categories || []).reduce((sum, c) => sum + (parseMark(c.allocatedMarks) ?? 0), 0);
+			return `Category allocations add up to ${allocated}, but total marks is ${assessment.totalMarks}.`;
+		}
+		if (!(parseMark(assessment.weight) > 0)) return 'No weight set for this assessment.';
+		return '';
+	}
+
+	function getNotCalculatedReason(assessment, marks): string {
+		const setupIssue = getAssessmentSetupIssue(assessment);
+		if (setupIssue) return setupIssue;
+		if (!marks?.hasMarks) return 'No marks entered.';
+		if (marks.invalidCategories?.length) return `Invalid mark in: ${marks.invalidCategories.join(', ')}.`;
+		if (marks.maximum !== null && marks.total > marks.maximum) return `Total ${marks.total} is above the maximum ${marks.maximum}.`;
+		return 'Some categories have no mark yet.';
+	}
 
 	function toggleTableAssessment(assessmentId: string, show: boolean) {
 		hiddenTableAssessmentIds = show
@@ -455,7 +500,10 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		const summaryByStudent = {};
 		const gradeByStudent = {};
 		const maxRawMarksByAssessment = {};
-		const weightCarryingAssessments = markingAssessments.filter(assessment => Number.isFinite(assessment?.weight) && assessment.weight > 0);
+		// Total and Final Grade cover only the assessments ticked in the table (a subject can hold several cohorts).
+		const shownIds = new Set(tableAssessments.map(assessment => assessment.id));
+		const countsTowardTotal = assessment => shownIds.has(assessment?.id) && Number.isFinite(assessment?.weight) && assessment.weight > 0;
+		const weightCarryingAssessments = markingAssessments.filter(countsTowardTotal);
 		const weightCarryingCount = weightCarryingAssessments.length;
 
 		for (const assessment of markingAssessments) {
@@ -489,12 +537,14 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 						weightedMarks: weightedMarks,
 						displayValue: weightedMarks.toFixed(1)
 					};
-					totalWeightedMarks += weightedMarks;
-					hasAnyMarks = true;
-					assessmentsWithMarks += 1;
+					if (countsTowardTotal(assessment)) {
+						totalWeightedMarks += weightedMarks;
+						hasAnyMarks = true;
+						assessmentsWithMarks += 1;
+					}
 				}
 
-				if (Number.isFinite(assessment?.weight) && assessment.weight > 0) {
+				if (countsTowardTotal(assessment)) {
 					totalWeight += assessment.weight;
 				}
 
@@ -2002,7 +2052,15 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 													{:else}
 														<div class="d-flex align-items-center justify-content-center gap-1">
 															<small class="text-muted">{assessment.weight || 0}%</small>
-															<i 
+															{#if getAssessmentSetupIssue(assessment)}
+																<i
+																	class="bi bi-exclamation-triangle-fill text-warning"
+																	title={`% cannot be worked out: ${getAssessmentSetupIssue(assessment)} Fix it in the assessment settings.`}
+																	aria-label={`Setup problem: ${getAssessmentSetupIssue(assessment)}`}
+																	role="img"
+																></i>
+															{/if}
+															<i
 																class="bi bi-pencil text-muted"
 																onclick={() => startEditingWeight(assessment.id)}
 																onkeydown={(e) => e.key === 'Enter' && startEditingWeight(assessment.id)}
@@ -2110,7 +2168,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 																	<div class="progress" style="height: 8px;">
 																		<div class="progress-bar bg-secondary" style="width: 0%"></div>
 																	</div>
-																	<small class="text-muted">N/A</small>
+																	<small class="text-muted" title={getNotCalculatedReason(assessment, marks)} style="cursor: help;">N/A</small>
 																{/if}
 															</div>
 														</div>
@@ -2123,7 +2181,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 															{finalSummary.percentage.toFixed(1)}
 														</span>
 													{:else}
-														<span class="text-muted">N/A</span>
+														<span class="text-muted" title="Needs a calculated % in every ticked assessment that has a weight." style="cursor: help;">N/A</span>
 													{/if}
 												</td>
 									<!-- Grades Column -->
