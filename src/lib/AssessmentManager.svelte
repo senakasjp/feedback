@@ -132,6 +132,15 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	// Table filter. Total and Final Grade still use every assessment.
 	let hiddenTableAssessmentIds = $state<string[]>([]);
 	let tableAssessments = $derived(assessments.filter((a) => !hiddenTableAssessmentIds.includes(a.id)));
+	// Excluded students stay in the subject and keep their marks; they only leave the table and exports.
+	let excludedStudentIds = $state<string[]>([]);
+	let excludedStudents = $derived(studentsWithMarks.filter((s) => excludedStudentIds.includes(s.id)));
+	// Students in the table, PDF and CSV: not excluded, and marked in at least one shown assessment.
+	let resultStudents = $derived(
+		studentsWithMarks.filter(
+			(s) => !excludedStudentIds.includes(s.id) && tableAssessments.some((a) => getStudentMarks(s.id, a.id)?.hasMarks)
+		)
+	);
 	let showAssessmentDropdown = $state(false);
 	let assessmentDropdownContainer = $state<HTMLElement | null>(null);
 	// Names the picked assessments when the table is filtered.
@@ -673,7 +682,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	// Print to download using the same approach as feedback page
 	function handlePrintToDownload() {
 		// Check if we have data
-		if (studentsWithMarks.length === 0) {
+		if (resultStudents.length === 0) {
 			showSuccessNotification('No students with marks found. Please add student marks first.');
 			return;
 		}
@@ -760,7 +769,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		const hiddenColumns = exportHiddenSet;
 
 		// Calculate the longest student name to size the name column appropriately
-		const longestName = studentsWithMarks.reduce((longest, student) => {
+		const longestName = resultStudents.reduce((longest, student) => {
 			const name = student.name || '';
 			return name.length > longest.length ? name : longest;
 		}, '');
@@ -922,7 +931,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		const estimatedRowHeight = 8; // Estimated height per student row
 		const rowsPerPage = Math.floor((pageHeight - yPosition - margin) / estimatedRowHeight);
 		
-		if (studentsWithMarks.length > rowsPerPage && yPosition > pageHeight - 100) {
+		if (resultStudents.length > rowsPerPage && yPosition > pageHeight - 100) {
 			doc.addPage();
 			yPosition = margin + 50; // Start with some space for header info
 			
@@ -952,7 +961,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		doc.setFont('helvetica', 'normal');
 		doc.setFontSize(9); // Smaller font for compact table
 		
-		studentsWithMarks.forEach((student, index) => {
+		resultStudents.forEach((student, index) => {
 			// Check if we need a new page for each row
 			if (yPosition > pageHeight - 30) {
 				doc.addPage();
@@ -1047,7 +1056,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		});
 		
 		// Count actual grades (exclude N/A)
-		studentsWithMarks.forEach(student => {
+		resultStudents.forEach(student => {
 			const finalGrade = getFinalGrade(student.id);
 			if (finalGrade && finalGrade !== 'N/A' && allPossibleGrades.includes(finalGrade)) {
 				gradeDistribution[finalGrade] = (gradeDistribution[finalGrade] || 0) + 1;
@@ -1141,12 +1150,12 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		
 		console.log('🔄 CSV Export: Starting export process');
 		console.log('📊 CSV Export: Data check -', {
-			studentsWithMarks: studentsWithMarks.length,
+			resultStudents: resultStudents.length,
 			assessments: assessments.length,
 			subjectName: subjectName
 		});
 		
-		addCheckboxDebug(`📊 CSV Export: Data check - Students: ${studentsWithMarks.length}, Assessments: ${assessments.length}, Subject: ${subjectName}`);
+		addCheckboxDebug(`📊 CSV Export: Data check - Students: ${resultStudents.length}, Assessments: ${assessments.length}, Subject: ${subjectName}`);
 		
 		// Reset confirmation state and show modal
 		csvExportConfirmed = false;
@@ -1180,7 +1189,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 			addCheckboxDebug('🔄 CSV Export: Generating CSV content...');
 			
 			const csvContent = generateCSVContent(
-				studentsWithMarks,
+				resultStudents,
 				assessments,
 				getStudentMarks,
 				getWeightedMarks,
@@ -1197,7 +1206,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 			if (!csvContent) {
 				console.log('❌ CSV Export: No content generated');
 				addCheckboxDebug('❌ CSV Export: No content generated');
-				if (studentsWithMarks.length === 0 || assessments.length === 0) {
+				if (resultStudents.length === 0 || assessments.length === 0) {
 					showSuccessNotification('No data to export');
 				} else {
 					showSuccessNotification('All export columns are hidden. Please update the hide columns textbox and try again.');
@@ -1582,30 +1591,27 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	}
 
 	// Student reordering functions
+	// index is the row in the shown table; swap with the neighbouring shown student, skipping hidden ones.
+	function swapShownStudents(index, otherIndex) {
+		const a = resultStudents[index];
+		const b = resultStudents[otherIndex];
+		if (!a || !b) return;
+		isReordering = true;
+		const newStudentsWithMarks = [...studentsWithMarks];
+		const i = newStudentsWithMarks.findIndex((s) => s.id === a.id);
+		const j = newStudentsWithMarks.findIndex((s) => s.id === b.id);
+		[newStudentsWithMarks[i], newStudentsWithMarks[j]] = [newStudentsWithMarks[j], newStudentsWithMarks[i]];
+		studentsWithMarks = newStudentsWithMarks;
+		// Reset reordering flag after a brief delay for visual feedback
+		setTimeout(() => isReordering = false, 200);
+	}
+
 	function moveStudentUp(index) {
-		if (index > 0) {
-			isReordering = true;
-			const newStudentsWithMarks = [...studentsWithMarks];
-			// Swap with previous student
-			[newStudentsWithMarks[index], newStudentsWithMarks[index - 1]] = 
-			[newStudentsWithMarks[index - 1], newStudentsWithMarks[index]];
-			studentsWithMarks = newStudentsWithMarks;
-			// Reset reordering flag after a brief delay for visual feedback
-			setTimeout(() => isReordering = false, 200);
-		}
+		swapShownStudents(index, index - 1);
 	}
 
 	function moveStudentDown(index) {
-		if (index < studentsWithMarks.length - 1) {
-			isReordering = true;
-			const newStudentsWithMarks = [...studentsWithMarks];
-			// Swap with next student
-			[newStudentsWithMarks[index], newStudentsWithMarks[index + 1]] = 
-			[newStudentsWithMarks[index + 1], newStudentsWithMarks[index]];
-			studentsWithMarks = newStudentsWithMarks;
-			// Reset reordering flag after a brief delay for visual feedback
-			setTimeout(() => isReordering = false, 200);
-		}
+		swapShownStudents(index, index + 1);
 	}
 
 	// Show delete confirmation modal for student
@@ -1806,6 +1812,23 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 								{#if tableAssessmentNames}
 									<small class="text-muted d-block mt-1">Showing: {tableAssessmentNames}</small>
 								{/if}
+								{#if excludedStudents.length > 0}
+									<div class="d-flex flex-wrap align-items-center gap-1 mt-2 small">
+										<span class="text-muted">Excluded:</span>
+										{#each excludedStudents as student (student.id)}
+											<button
+												type="button"
+												class="btn btn-sm btn-outline-secondary py-0 px-2"
+												onclick={() => (excludedStudentIds = excludedStudentIds.filter((id) => id !== student.id))}
+												title="Add back to results"
+												aria-label={`Add ${student.name} back to results`}
+											>
+												{student.name} <i class="bi bi-arrow-counterclockwise ms-1"></i>
+											</button>
+										{/each}
+										<button type="button" class="btn btn-link btn-sm p-0 ms-1" onclick={() => (excludedStudentIds = [])}>Restore all</button>
+									</div>
+								{/if}
 							</div>
 							<div class="d-flex flex-column flex-lg-row align-items-lg-center gap-2 w-100 w-lg-auto">
 									<div class="dropdown flex-shrink-0" bind:this={columnDropdownContainer}>
@@ -2001,7 +2024,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 										</tr>
 									</thead>
 									<tbody>
-								{#each studentsWithMarks as student, index (student.id)}
+								{#each resultStudents as student, index (student.id)}
 									{@const finalSummary = getFinalSummary(student.id)}
 									{@const finalGrade = getFinalGrade(student.id)}
 											<tr class="drag-row" 
@@ -2028,17 +2051,17 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 																	<button 
 																		class="btn btn-sm btn-outline-secondary ui-icon-action"
 																		onclick={() => moveStudentDown(index)}
-																		disabled={index === studentsWithMarks.length - 1}
+																		disabled={index === resultStudents.length - 1}
 																		title="Move down"
 																		aria-label="Move student down">
 																		<i class="bi bi-chevron-down"></i>
 																	</button>
-																	<button 
-																		class="btn btn-sm btn-outline-danger ui-icon-action"
-																		onclick={() => deleteStudentFromSubject(student.id)}
-																		title="Remove student from this subject"
-																		aria-label="Remove student from subject">
-																		<i class="bi bi-trash"></i>
+																	<button
+																		class="btn btn-sm btn-outline-warning ui-icon-action"
+																		onclick={() => (excludedStudentIds = [...excludedStudentIds, student.id])}
+																		title="Exclude from results (marks are kept)"
+																		aria-label={`Exclude ${student.name} from results`}>
+																		<i class="bi bi-person-dash"></i>
 																	</button>
 																</div>
 															</div>
