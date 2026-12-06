@@ -129,83 +129,82 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	let hiddenColumnsInput = $state('');
 	let hiddenColumnsSet = $derived(buildHiddenColumnSet(hiddenColumnsInput));
 	let studentSummaryCache = $derived.by(() => buildStudentSummaryCache());
-	let exportColumnOptions = $derived(
-		(() => {
-			const options = [
-				{
-					id: 'column-number',
-					label: '#',
-					description: 'Row number',
-					aliases: ['#', 'number', 'row']
-				},
-				{
-					id: 'column-student-name',
-					label: 'Student Name',
-					description: 'Student full name',
-					aliases: ['student name', 'student']
-				},
-				{
-					id: 'column-student-id',
-					label: 'Student ID',
-					description: 'Student identifier',
-					aliases: ['student id', 'id']
-				}
-			];
-
-			assessments.forEach((assessment) => {
-				const marksLabel = `${assessment.name} (Marks)`;
-				options.push({
-					id: `column-${assessment.id}-marks`,
-					label: marksLabel,
-					description: 'Raw marks column',
-					aliases: [`${assessment.name} (marks)`]
-				});
-
-				const weightDisplay = assessment.weight ?? 0;
-				const weightLabel = `${assessment.name} (${weightDisplay}%)`;
-				options.push({
-					id: `column-${assessment.id}-weight`,
-					label: weightLabel,
-					description: 'Weighted score / percentage',
-					aliases: [
-						`${assessment.name} (${assessment.weight ?? 0}%)`,
-						`${assessment.name} (%)`,
-						`${assessment.name} percent`,
-						`${assessment.name} weight`
-					]
-				});
-			});
-
-			options.push({
-				id: 'column-total-percentage',
-				label: 'Total (%)',
-				description: 'Overall weighted percentage',
-				aliases: ['total', 'total percent', 'overall total', 'percentage total']
-			});
-
-			options.push({
-				id: 'column-final-grade',
-				label: 'Final Grade',
-				description: 'Overall grade',
-				aliases: ['final grade', 'grade']
-			});
-
-			return options;
-		})()
-	);
-	let showColumnDropdown = $state(false);
-	let columnDropdownContainer = $state<HTMLElement | null>(null);
-	// On-screen table only. Total and Final Grade still use every assessment.
+	// Table filter. Total and Final Grade still use every assessment.
 	let hiddenTableAssessmentIds = $state<string[]>([]);
 	let tableAssessments = $derived(assessments.filter((a) => !hiddenTableAssessmentIds.includes(a.id)));
 	let showAssessmentDropdown = $state(false);
 	let assessmentDropdownContainer = $state<HTMLElement | null>(null);
+	// Names the picked assessments when the table is filtered.
+	let tableAssessmentNames = $derived(
+		tableAssessments.length === assessments.length
+			? ''
+			: tableAssessments.length === 0
+				? 'No assessments selected'
+				: tableAssessments.map((a) => a.name).join(', ')
+	);
 
 	function toggleTableAssessment(assessmentId: string, show: boolean) {
 		hiddenTableAssessmentIds = show
 			? hiddenTableAssessmentIds.filter((id) => id !== assessmentId)
 			: [...hiddenTableAssessmentIds, assessmentId];
 	}
+
+	// Print columns: grouped, ticked = printed. Only assessments shown in the table are listed.
+	let exportColumnGroups = $derived([
+		{
+			title: 'Student',
+			options: [
+				{ id: 'column-number', label: '#', text: 'Row number', aliases: ['#', 'number', 'row'] },
+				{ id: 'column-student-name', label: 'Student Name', text: 'Student name', aliases: ['student name', 'student'] },
+				{ id: 'column-student-id', label: 'Student ID', text: 'Student ID', aliases: ['student id', 'id'] }
+			]
+		},
+		...tableAssessments.map((assessment) => ({
+			title: assessment.name,
+			options: [
+				{
+					id: `column-${assessment.id}-marks`,
+					label: `${assessment.name} (Marks)`,
+					text: 'Marks',
+					aliases: [`${assessment.name} (marks)`]
+				},
+				{
+					id: `column-${assessment.id}-weight`,
+					label: `${assessment.name} (${assessment.weight ?? 0}%)`,
+					text: `Weighted (${assessment.weight ?? 0}%)`,
+					aliases: [`${assessment.name} (%)`, `${assessment.name} percent`, `${assessment.name} weight`]
+				}
+			]
+		})),
+		{
+			title: 'Summary',
+			options: [
+				{ id: 'column-total-percentage', label: 'Total (%)', text: 'Total (%)', aliases: ['total', 'total percent', 'overall total', 'percentage total'] },
+				{ id: 'column-final-grade', label: 'Final Grade', text: 'Final Grade', aliases: ['final grade', 'grade'] }
+			]
+		}
+	]);
+	let exportColumnOptions = $derived(exportColumnGroups.flatMap((group) => group.options));
+	// What PDF and CSV actually hide: unticked print columns plus assessments filtered out of the table.
+	let exportHiddenSet = $derived.by(() => {
+		const set = new Set(hiddenColumnsSet);
+		assessments
+			.filter((a) => hiddenTableAssessmentIds.includes(a.id))
+			.forEach((a) => {
+				set.add(normalizeColumnLabel(`${a.name} (Marks)`));
+				set.add(normalizeColumnLabel(`${a.name} (%)`));
+			});
+		return set;
+	});
+	let printedColumnCount = $derived(
+		exportColumnOptions.filter((column) => !isColumnHidden(hiddenColumnsSet, column.label, column.aliases)).length
+	);
+
+	function setAllPrintColumns(print: boolean) {
+		hiddenColumnsInput = print ? '' : exportColumnOptions.map((column) => column.label).join(', ');
+	}
+	let showColumnDropdown = $state(false);
+	let columnDropdownContainer = $state<HTMLElement | null>(null);
 
 	function getHiddenColumnsMap() {
 		const map = new Map<string, string>();
@@ -745,12 +744,20 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 			});
 			yPosition += (dateLines.length * 5);
 		}
-		
+
+		if (tableAssessmentNames) {
+			const assessmentLines = doc.splitTextToSize(`Assessments: ${tableAssessmentNames}`, maxWidth);
+			assessmentLines.forEach((line, index) => {
+				doc.text(line, margin, yPosition + (index * 5));
+			});
+			yPosition += (assessmentLines.length * 5);
+		}
+
 		yPosition += 10;
 		
 		// Build export columns with hide support
 		const availableWidth = pageWidth - (margin * 2);
-		const hiddenColumns = hiddenColumnsSet || new Set();
+		const hiddenColumns = exportHiddenSet;
 
 		// Calculate the longest student name to size the name column appropriately
 		const longestName = studentsWithMarks.reduce((longest, student) => {
@@ -1179,7 +1186,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 				getWeightedMarks,
 				getFinalGrade,
 				getFinalSummary,
-				hiddenColumnsSet
+				exportHiddenSet
 			);
 
 			console.log('📄 CSV Export: Generated content length:', csvContent.length);
@@ -1796,24 +1803,11 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 								<h5 class="card-title mb-0">
 									<i class="bi bi-people me-2"></i>Students with Marks
 								</h5>
+								{#if tableAssessmentNames}
+									<small class="text-muted d-block mt-1">Showing: {tableAssessmentNames}</small>
+								{/if}
 							</div>
 							<div class="d-flex flex-column flex-lg-row align-items-lg-center gap-2 w-100 w-lg-auto">
-								<div class="input-group input-group-sm export-hide-columns-input flex-grow-1 flex-lg-grow-0" style="max-width: 320px;">
-									<span class="input-group-text" id="hide-columns-addon">
-										<i class="bi bi-eye-slash"></i>
-									</span>
-									<input
-										type="text"
-										class="form-control form-control-sm"
-										placeholder="Hide columns e.g. Student ID, Final Grade"
-										title="Enter comma separated column names to exclude from PDF and CSV exports"
-										aria-label="Columns to hide when exporting"
-										aria-describedby="hide-columns-addon"
-										bind:value={hiddenColumnsInput}
-										autocomplete="off"
-										spellcheck={false}
-									>
-								</div>
 									<div class="dropdown flex-shrink-0" bind:this={columnDropdownContainer}>
 										<button
 											class="btn btn-outline-secondary btn-sm dropdown-toggle w-100 w-lg-auto"
@@ -1821,42 +1815,38 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											id="columnSelectorDropdown"
 											aria-expanded={showColumnDropdown}
 											aria-haspopup="true"
-											title="Choose which columns should be hidden in exports"
+											title="Choose which columns go into the PDF and CSV"
 											onclick={toggleColumnDropdown}
 										>
-											<i class="bi bi-columns-gap me-1"></i>Select Columns
+											<i class="bi bi-printer me-1"></i>Print columns ({printedColumnCount}/{exportColumnOptions.length})
 										</button>
 										<div
 											class="dropdown-menu dropdown-menu-end p-3 shadow"
 											class:show={showColumnDropdown}
 											aria-labelledby="columnSelectorDropdown"
 											aria-hidden={!showColumnDropdown}
-											style="min-width: 260px; max-height: 320px; overflow-y: auto; z-index: 1100;"
+											style="min-width: 280px; max-height: 420px; overflow-y: auto; z-index: 1100;"
 										>
-											<p class="text-muted small mb-2">Check the columns you want to hide.</p>
-										{#each exportColumnOptions as column, index (column.id)}
-											<div class="form-check mb-2">
-												<input
-													class="form-check-input"
-													type="checkbox"
-													id={`column-hide-${column.id}`}
-													checked={isColumnHidden(hiddenColumnsSet, column.label, column.aliases || [])}
-													onchange={(event) => handleColumnCheckboxChange(column.label, (event.target as HTMLInputElement).checked)}
-												>
-												<label class="form-check-label small" for={`column-hide-${column.id}`}>
-													{column.label}
-													{#if column.description}
-														<span class="text-muted d-block">{column.description}</span>
-													{/if}
-												</label>
+											<p class="text-muted small mb-2">Ticked columns go into the PDF and CSV. Assessments hidden from the table are left out.</p>
+											<div class="d-flex gap-2 mb-2">
+												<button type="button" class="btn btn-link btn-sm p-0" onclick={() => setAllPrintColumns(true)}>All</button>
+												<button type="button" class="btn btn-link btn-sm p-0" onclick={() => setAllPrintColumns(false)}>None</button>
 											</div>
-											{#if index < exportColumnOptions.length - 1}
-												<hr class="dropdown-divider my-2" />
-											{/if}
+										{#each exportColumnGroups as group, groupIndex (group.title + groupIndex)}
+											<h6 class="dropdown-header px-0 pb-1 pt-2 fw-semibold text-body">{group.title}</h6>
+											{#each group.options as column (column.id)}
+												<div class="form-check mb-1">
+													<input
+														class="form-check-input"
+														type="checkbox"
+														id={`column-print-${column.id}`}
+														checked={!isColumnHidden(hiddenColumnsSet, column.label, column.aliases)}
+														onchange={(event) => handleColumnCheckboxChange(column.label, !(event.target as HTMLInputElement).checked)}
+													>
+													<label class="form-check-label small" for={`column-print-${column.id}`}>{column.text}</label>
+												</div>
+											{/each}
 										{/each}
-										{#if exportColumnOptions.length === 0}
-											<p class="text-muted small mb-0">No columns available.</p>
-										{/if}
 									</div>
 								</div>
 								<div class="dropdown flex-shrink-0" bind:this={assessmentDropdownContainer}>
