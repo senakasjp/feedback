@@ -3,6 +3,7 @@
 // Run with: node tests/feedbackPointFormHtml.check.mjs
 import assert from 'node:assert/strict'
 import { buildFeedbackPointFormHtml } from '../src/utils/feedbackPointFormHtml.js'
+import { bulletiseFeedbackPoints } from '../src/utils/helpers.js'
 
 const text = [
   'Software and control (LO1 and LO3)40 Marks:',
@@ -27,5 +28,24 @@ assert.ok(html.includes('<p class="pdf-point-subheading"><span style="color:#198
 assert.ok(html.includes('<li>The program retries when it is more than 10 mm off:</li>'), 'a bullet ending in ":" stays a bullet')
 assert.ok(html.includes('<p class="pdf-point-heading">Viva (LO1, LO2 and LO3)20 Marks: [15 MARKS]</p>'), 'category with marks stays a main heading')
 assert.equal(count(/<li>/g), 4)
+
+// <em> labels: no bullet, even when one was stored in front; italics kept inside a point.
+const emText = [
+  'Viva (LO1, LO2 and LO3)20 Marks:',
+  '<em>Strengths:</em>',
+  '• Answers were <em>clear</em>.',
+  '• <em>Reasons for mark deductions:</em>',
+  '• One answer did not match the code.'
+].join('\n')
+const emHtml = buildFeedbackPointFormHtml(emText, categories, (name) => name.startsWith('Viva'))
+assert.ok(!emHtml.includes('pdf-point-heading'), 'a category the table covers prints no heading')
+assert.ok(emHtml.includes('<p class="pdf-point-subheading"><em>Strengths:</em></p>'))
+assert.ok(emHtml.includes('<p class="pdf-point-subheading"><em>Reasons for mark deductions:</em></p>'), 'stored bullet before <em> is dropped')
+assert.ok(emHtml.includes('<li>Answers were <em>clear</em>.</li>'), 'italics inside a point survive')
+
+assert.equal(
+  bulletiseFeedbackPoints('<em>Strengths:</em>\nGood work\n- <em>Reasons for mark deductions:</em>\nMissing log'),
+  '<em>Strengths:</em>\n• Good work\n<em>Reasons for mark deductions:</em>\n• Missing log'
+)
 
 console.log('feedbackPointFormHtml: all checks passed')

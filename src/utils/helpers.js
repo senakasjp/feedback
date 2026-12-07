@@ -277,6 +277,7 @@ export function bulletiseFeedbackPoints(text) {
       .replace(/^\s*(?:\d{1,2}[.)])\s+/, '')
       .trim())
     .filter(Boolean)
-    .map(line => `• ${line}`)
+    // A line that starts with <em> is a label such as "Strengths:", not a point.
+    .map(line => (/^<em\b/i.test(line) ? line : `• ${line}`))
     .join('\n')
 }

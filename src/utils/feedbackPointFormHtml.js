@@ -10,7 +10,7 @@ const escapeText = (text) => String(text || '')
 	.replace(/</g, '&lt;')
 	.replace(/>/g, '&gt;')
 
-export function buildFeedbackPointFormHtml(value, categoryNames = new Set()) {
+export function buildFeedbackPointFormHtml(value, categoryNames = new Set(), isCategoryHidden = () => false) {
 	const flattened = String(value || '')
 		.replace(/<\/(p|div|li)>/gi, '\n')
 		.replace(/<(p|div|li)\b[^>]*>/gi, '\n')
@@ -34,15 +34,18 @@ export function buildFeedbackPointFormHtml(value, categoryNames = new Set()) {
 			closeList()
 			return
 		}
-		const heading = LIST_MARKER.test(plain) ? null : plain.match(HEADING)
-		if (heading && categoryNames.has(heading[1].trim().toLowerCase())) {
+		const body = rawLine.trim().replace(LIST_MARKER, '')
+		// A line that starts with <em> is a label the assessor wrote, never a bullet point.
+		const startsWithEm = /^<em\b/i.test(body)
+		const heading = LIST_MARKER.test(plain) && !startsWithEm ? null : plain.replace(LIST_MARKER, '').match(HEADING)
+		if (heading && !startsWithEm && categoryNames.has(heading[1].trim().toLowerCase())) {
 			closeList()
-			out.push(`<p class="pdf-point-heading">${escapeText(plain)}</p>`)
+			if (!isCategoryHidden(heading[1].trim())) out.push(`<p class="pdf-point-heading">${escapeText(plain)}</p>`)
 			return
 		}
-		if (heading) {
+		if (heading || startsWithEm) {
 			closeList()
-			out.push(`<p class="pdf-point-subheading">${rawLine.trim()}</p>`)
+			out.push(`<p class="${heading ? 'pdf-point-subheading' : 'pdf-point-label'}">${body}</p>`)
 			return
 		}
 		if (!listOpen) {
