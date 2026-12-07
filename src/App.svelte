@@ -20,6 +20,7 @@
 	import { rememberMediaFile } from './utils/mediaSession.js'
 	
 	// Import utility functions
+	import { buildFeedbackPointFormHtml } from './utils/feedbackPointFormHtml.js'
 	import { getColorBadgeClass, getColorHex, cleanParagraphTextForDisplay, extractKnowledgeArea, getSectionOrder, generateId, ensureParagraphsHaveIds, ensureCategoriesHaveOrder, extractMainTextFromParagraph, reconstructParagraphText, stripHtmlTags, bulletiseFeedbackPoints } from './utils/helpers.js'
 	import { parseMark, validateCategoryMark, getAssessmentMaximum, getMarkSummary, getMarkBands, getGradeInfo, DEFAULT_MARK_RANGES } from './utils/markingRules.js'
 	import { extractMarkSuggestion } from './utils/aiMarkSuggestion.js'
@@ -6894,54 +6895,9 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 		const htmlContent = normalizeHtmlQuotes(String(selectedHtmlText || '')).trim()
 		if (!htmlContent) return startY
 
-		// Point form for the formatted path too: the feedback arrives as flat lines where each
-		// category heading ends with ":" and every following line is one feedback point. Rebuild
-		// that structure as a heading plus a bullet list so both export paths look the same.
-		const buildPointFormHtml = (value) => {
-			const escapeText = (text) => String(text || '')
-				.replace(/&/g, '&amp;')
-				.replace(/</g, '&lt;')
-				.replace(/>/g, '&gt;')
-			const flattened = String(value || '')
-				.replace(/<\/(p|div|li)>/gi, '\n')
-				.replace(/<(p|div|li)\b[^>]*>/gi, '\n')
-				.replace(/<\/?(ul|ol)\b[^>]*>/gi, '')
-			const lines = flattened.split('\n')
-			const out = []
-			let listOpen = false
-			const closeList = () => {
-				if (listOpen) {
-					out.push('</ul>')
-					listOpen = false
-				}
-			}
-			lines.forEach((rawLine) => {
-				const plain = rawLine
-					.replace(/<br\s*\/?>/gi, ' ')
-					.replace(/<[^>]*>/g, '')
-					.replace(/&nbsp;/gi, ' ')
-					.replace(/&amp;/gi, '&')
-					.trim()
-				if (!plain) {
-					closeList()
-					return
-				}
-				const isHeading = /^(.+?):(?:\s*\[(.+?)\])?$/.test(plain)
-				if (isHeading) {
-					closeList()
-					out.push(`<p class="pdf-point-heading">${escapeText(plain)}</p>`)
-					return
-				}
-				if (!listOpen) {
-					out.push('<ul class="pdf-points">')
-					listOpen = true
-				}
-				const contentHtml = rawLine.trim().replace(/^(?:[•▪◦‣·*]+|[-–—])\s+/, '')
-				out.push(`<li>${contentHtml}</li>`)
-			})
-			closeList()
-			return out.join('')
-		}
+		const categoryNames = new Set(buildSelectedReportEntries()
+			.filter(entry => entry.type === 'category')
+			.map(entry => normalizeHtmlQuotes(entry.category).trim().toLowerCase()))
 
 		const pageHeight = doc.internal.pageSize.getHeight()
 		const pxPerMm = 96 / 25.4
@@ -6963,7 +6919,7 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 		container.style.color = '#000000'
 		container.style.backgroundColor = '#ffffff'
 		container.style.padding = '0'
-		container.innerHTML = buildPointFormHtml(htmlContent)
+		container.innerHTML = buildFeedbackPointFormHtml(htmlContent, categoryNames)
 
 		const styleElement = document.createElement('style')
 		styleElement.textContent = `
@@ -6972,6 +6928,8 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 			.pdf-feedback-html br { line-height: 1.35; }
 			.pdf-feedback-html .pdf-point-heading { font-weight: 700; margin: 12px 0 4px 0; }
 			.pdf-feedback-html .pdf-point-heading:first-child { margin-top: 0; }
+			.pdf-feedback-html .pdf-point-subheading { font-weight: 700; font-size: 9.5pt; margin: 6px 0 2px 0; }
+			.pdf-feedback-html .pdf-point-subheading:first-child { margin-top: 0; }
 			.pdf-feedback-html ul.pdf-points { margin: 0 0 4px 0; padding-left: 18px; list-style: disc outside; }
 			.pdf-feedback-html ul.pdf-points li { margin: 0 0 5px 0; padding-left: 2px; line-height: 1.35; }
 		`
@@ -6980,7 +6938,17 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 
 		let nextY = startY
 		try {
-			const rowBoundariesPx = getRowBoundaryRectsPx(container)
+			// Keep each heading on the same page as its first point, so a page never ends on a heading.
+			const containerTop = container.getBoundingClientRect().top
+			const rowBoundariesPx = Array.from(container.querySelectorAll('.pdf-point-heading, .pdf-point-subheading')).map(heading => {
+				let next = heading.nextElementSibling
+				while (next && next.tagName !== 'UL') next = next.nextElementSibling
+				const firstPoint = next?.querySelector('li') || heading
+				return {
+					top: heading.getBoundingClientRect().top - containerTop,
+					bottom: firstPoint.getBoundingClientRect().bottom - containerTop
+				}
+			})
 			const canvas = await html2canvas(container, { backgroundColor: '#ffffff', scale: HTML2CANVAS_RASTER_SCALE, useCORS: true })
 			nextY = sliceCanvasIntoPdfPages(doc, canvas, {
 				pageHeight,
