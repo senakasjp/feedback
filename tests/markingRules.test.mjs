@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMark, validateCategoryMark, getAssessmentMaximum, getMarkSummary, getGradeInfo, getMarkBands } from '../src/utils/markingRules.js';
+import { parseMark, validateCategoryMark, getAssessmentMaximum, getMarkSummary, getGradeInfo, getMarkBands, getPercentageWithMissingAsZero } from '../src/utils/markingRules.js';
 
 test('strict marks distinguish zero, blank and malformed values', () => {
   for (const value of [null, undefined, '', ' ', true, false, NaN, Infinity, '7oops', '0x10', {}, []]) assert.equal(parseMark(value), null);
@@ -77,4 +77,14 @@ test('duplicate category names invalidate completion without double counting', (
   assert.equal(summary.isComplete, false);
   assert.equal(summary.percentage, null);
   assert.deepEqual(summary.invalidCategories, ['A']);
+});
+
+test('class totals count missing marks as zero but leave broken data unscored', () => {
+  const assessment = { totalMarks: 20, categories: [{ name: 'A', allocatedMarks: 10 }, { name: 'B', allocatedMarks: 10 }] };
+  assert.equal(getPercentageWithMissingAsZero(null, 20), 0, 'no evaluation scores zero');
+  assert.equal(getPercentageWithMissingAsZero(getMarkSummary(assessment, {}), 20), 0, 'empty evaluation scores zero');
+  assert.equal(getPercentageWithMissingAsZero(getMarkSummary(assessment, { A: 8 }), 20), 40, 'partly marked: missing category is zero');
+  assert.equal(getPercentageWithMissingAsZero(getMarkSummary(assessment, { A: 8, B: 6 }), 20), 70, 'complete marks are unchanged');
+  assert.equal(getPercentageWithMissingAsZero(getMarkSummary(assessment, { A: 'bad' }), 20), null, 'invalid mark is not scored');
+  assert.equal(getPercentageWithMissingAsZero(null, null), null, 'no maximum is not scored');
 });

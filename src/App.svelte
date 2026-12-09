@@ -8156,6 +8156,16 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 										saveSubjects();
 									}
 								}}
+								excludedStudentIds={currentSubject?.excludedStudentIds || []}
+								onUpdateExcludedStudents={(excludedStudentIds) => {
+									if (currentSubject) {
+										const subjectIndex = subjects.findIndex(subject => subject.id === currentSubject.id);
+										if (subjectIndex === -1) return;
+										subjects[subjectIndex] = { ...subjects[subjectIndex], excludedStudentIds };
+										currentSubject = subjects[subjectIndex];
+										saveSubjects();
+									}
+								}}
 								showAddAssessment={showAddAssessment}
 								newAssessmentName={newAssessmentName}
 								onAddAssessment={addAssessment}

@@ -5,7 +5,7 @@ import { generateCSVContent } from './printUtils.js'
 import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../utils/exportColumns.js'
 	import { debugLog } from '../utils/debug.js'
 	import { getAssessmentForMarking } from '../utils/rubricMarks.js'
-	import { parseMark, getAssessmentMaximum, getMarkSummary, getGradeInfo, DEFAULT_GRADE_RANGES } from '../utils/markingRules.js'
+	import { parseMark, getAssessmentMaximum, getMarkSummary, getPercentageWithMissingAsZero, getGradeInfo, DEFAULT_GRADE_RANGES } from '../utils/markingRules.js'
 	import jsPDF from 'jspdf'
 	const console = { ...globalThis.console, log: debugLog, info: debugLog }
 
@@ -76,6 +76,8 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
     onUpdateAssessment,
     onDeleteAssessment,
     onBack,
+		excludedStudentIds = [],
+		onUpdateExcludedStudents,
 		showAddAssessment = false,
 		newAssessmentName = '',
 		onAddAssessment,
@@ -91,6 +93,8 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
     onUpdateAssessment?: (assessment: Assessment) => void;
     onDeleteAssessment?: (assessment: Assessment) => void;
     onBack?: () => void;
+		excludedStudentIds?: string[];
+		onUpdateExcludedStudents?: (studentIds: string[]) => void;
 		showAddAssessment?: boolean;
 		newAssessmentName?: string;
 		onAddAssessment?: (name: string) => void;
@@ -121,7 +125,18 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	let studentToDelete = $state(null);
 	let localNewAssessmentName = $state('');
 	let studentEvaluations: Record<string, Record<string, Evaluation>> = $state({}); // Store student evaluation data
-	let studentsWithMarks = $state([]); // Students who have marks for this subject
+	let loadedStudentsWithMarks = $state([]); // Students who have marks for this subject
+	// Students outside this cohort are only hidden: their marks files are never touched.
+	let excludedStudentSet = $derived(new Set(excludedStudentIds));
+	let studentsWithMarks = $derived(loadedStudentsWithMarks.filter(student => !excludedStudentSet.has(student.id)));
+	let excludedStudents = $derived(loadedStudentsWithMarks.filter(student => excludedStudentSet.has(student.id)));
+	let showExcludedStudents = $state(false);
+
+	function setStudentExcluded(studentId: string, exclude: boolean) {
+		const next = excludedStudentIds.filter(id => id !== studentId);
+		if (exclude) next.push(studentId);
+		onUpdateExcludedStudents?.(next);
+	}
 	let lastEvaluationLoadSignature = '';
 	let evaluationLoadRequestId = 0;
 	let editingWeight = $state({}); // Track which weight is being edited
@@ -354,7 +369,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		}
 		
 		studentEvaluations = evaluations;
-		studentsWithMarks = studentsWithData;
+		loadedStudentsWithMarks = studentsWithData;
 		
 		// Debug logging
 		console.log('=== STUDENT EVALUATIONS LOADED ===');
@@ -384,7 +399,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		if (students.length === 0 || assessments.length === 0) {
 			lastEvaluationLoadSignature = loadSignature;
 			studentEvaluations = {};
-			studentsWithMarks = [];
+			loadedStudentsWithMarks = [];
 			return;
 		}
 
@@ -466,15 +481,17 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 
 				const counted = countedIds.has(assessmentId);
 				let weightedResult = null;
-				if (marksResult?.isComplete && marksResult.percentage !== null && Number.isFinite(assessment.weight) && assessment.weight > 0) {
-					const weightedMarks = (marksResult.percentage / 100) * assessment.weight;
+				// Missing marks count as zero, so every scorable assessment adds to the total.
+				const scorePercentage = getPercentageWithMissingAsZero(marksResult, maxRawMarksByAssessment[assessmentId]);
+				if (scorePercentage !== null && Number.isFinite(assessment.weight) && assessment.weight > 0) {
+					const weightedMarks = (scorePercentage / 100) * assessment.weight;
 					weightedResult = {
 						weightedMarks: weightedMarks,
 						displayValue: weightedMarks.toFixed(1)
 					};
 					if (counted) {
 						totalWeightedMarks += weightedMarks;
-						hasAnyMarks = true;
+						if (marksResult?.hasMarks) hasAnyMarks = true;
 						assessmentsWithMarks += 1;
 					}
 				}
@@ -1477,31 +1494,22 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		const assessment = assessments.find(a => a.id === assessmentId);
 		if (!assessment) return { highestPerformers: [], mediumPerformers: [], needsSupport: [] };
 
-		// Get all students with marks for this specific assessment
-		const studentsWithAssessmentMarks = studentsWithMarks.filter(student => {
+		// Every student in the cohort counts; a missing mark is zero, unscorable data is left out.
+		const maxMarks = getMaxPossibleRawMarks(assessmentId);
+		const studentPerformances = studentsWithMarks.map(student => {
 			const marks = getStudentMarks(student.id, assessmentId);
-			return marks && marks.isComplete && marks.percentage !== null;
-		});
-
-		if (studentsWithAssessmentMarks.length === 0) {
-			return { highestPerformers: [], mediumPerformers: [], needsSupport: [] };
-		}
-
-		// Calculate percentages for each student for this assessment
-		const studentPerformances = studentsWithAssessmentMarks.map(student => {
-			const marks = getStudentMarks(student.id, assessmentId);
-			const maxMarks = getMaxPossibleRawMarks(assessmentId);
-			const percentage = marks.percentage;
+			const percentage = getPercentageWithMissingAsZero(marks, maxMarks);
+			if (percentage === null) return null;
 			const grade = getGradeInfo(percentage, assessment.percentageRanges || []).grade;
 
 			return {
 				student,
-				marks: marks.total,
+				marks: marks?.total ?? 0,
 				percentage,
 				grade,
 				maxMarks
 			};
-		}).sort((a, b) => b.percentage - a.percentage);
+		}).filter(Boolean).sort((a, b) => b.percentage - a.percentage);
 
 		// Group students by performance levels - focusing on same marks
 		const highestPerformers = [];
@@ -1568,30 +1576,27 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	}
 
 	// Student reordering functions
+	// Swap two visible students by id in the full list, so hidden students keep their place.
+	function swapVisibleStudents(index, otherIndex) {
+		const a = studentsWithMarks[index];
+		const b = studentsWithMarks[otherIndex];
+		if (!a || !b) return;
+		isReordering = true;
+		const list = [...loadedStudentsWithMarks];
+		const i = list.findIndex(student => student.id === a.id);
+		const j = list.findIndex(student => student.id === b.id);
+		[list[i], list[j]] = [list[j], list[i]];
+		loadedStudentsWithMarks = list;
+		// Reset reordering flag after a brief delay for visual feedback
+		setTimeout(() => isReordering = false, 200);
+	}
+
 	function moveStudentUp(index) {
-		if (index > 0) {
-			isReordering = true;
-			const newStudentsWithMarks = [...studentsWithMarks];
-			// Swap with previous student
-			[newStudentsWithMarks[index], newStudentsWithMarks[index - 1]] = 
-			[newStudentsWithMarks[index - 1], newStudentsWithMarks[index]];
-			studentsWithMarks = newStudentsWithMarks;
-			// Reset reordering flag after a brief delay for visual feedback
-			setTimeout(() => isReordering = false, 200);
-		}
+		swapVisibleStudents(index, index - 1);
 	}
 
 	function moveStudentDown(index) {
-		if (index < studentsWithMarks.length - 1) {
-			isReordering = true;
-			const newStudentsWithMarks = [...studentsWithMarks];
-			// Swap with next student
-			[newStudentsWithMarks[index], newStudentsWithMarks[index + 1]] = 
-			[newStudentsWithMarks[index + 1], newStudentsWithMarks[index]];
-			studentsWithMarks = newStudentsWithMarks;
-			// Reset reordering flag after a brief delay for visual feedback
-			setTimeout(() => isReordering = false, 200);
-		}
+		swapVisibleStudents(index, index + 1);
 	}
 
 	// Show delete confirmation modal for student
@@ -1780,7 +1785,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		</div>
 		
 		<!-- Students with Marks Table & Performance Overview -->
-		{#if studentsWithMarks.length > 0}
+		{#if loadedStudentsWithMarks.length > 0}
 			<div class="row mt-5">
 				<div class="col-12">
 					<div class="card">
@@ -2010,6 +2015,13 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 																		aria-label="Move student down">
 																		<i class="bi bi-chevron-down"></i>
 																	</button>
+																	<button
+																		class="btn btn-sm btn-outline-secondary ui-icon-action"
+																		onclick={() => setStudentExcluded(student.id, true)}
+																		title="Not in this cohort: hide from this view and its totals. Marks are kept."
+																		aria-label={`Exclude ${student.name} from this cohort view`}>
+																		<i class="bi bi-eye-slash"></i>
+																	</button>
 																	<button 
 																		class="btn btn-sm btn-outline-danger ui-icon-action"
 																		onclick={() => deleteStudentFromSubject(student.id)}
@@ -2027,7 +2039,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 									{@const marks = getStudentMarks(student.id, assessment.id)}
 									{@const weighted = getWeightedMarks(student.id, assessment.id)}
 									{@const maxRawMarks = getMaxPossibleRawMarks(assessment.id)}
-									{@const barPercentage = marks?.percentage ?? 0}
+									{@const barPercentage = getPercentageWithMissingAsZero(marks, maxRawMarks) ?? 0}
 									<!-- Marks Column -->
 									{#if isColumnShown(`column-${assessment.id}-marks`)}
 									<td class="align-middle text-center">
@@ -2056,8 +2068,8 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 																		<div 
 																			class="progress-bar" 
 																			role="progressbar" 
-																			style="width: {Math.min(Math.max(barPercentage, 0), 100)}%; background-color: {getDynamicColor(marks.total, maxRawMarks)};"
-																			aria-valuenow={marks.total} 
+																			style="width: {Math.min(Math.max(barPercentage, 0), 100)}%; background-color: {getDynamicColor(marks?.total ?? 0, maxRawMarks)};"
+																			aria-valuenow={marks?.total ?? 0} 
 																			aria-valuemin="0" 
 																			aria-valuemax={maxRawMarks}
 																		></div>
@@ -2104,6 +2116,33 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 									</tbody>
 								</table>
 						</div>
+						{#if excludedStudents.length > 0}
+							<div class="border-top px-3 py-2 small">
+								<button
+									class="btn btn-link btn-sm p-0 text-decoration-none"
+									onclick={() => showExcludedStudents = !showExcludedStudents}
+									aria-expanded={showExcludedStudents}
+								>
+									<i class="bi {showExcludedStudents ? 'bi-chevron-down' : 'bi-chevron-right'} me-1"></i>Not in this cohort ({excludedStudents.length}): hidden from this view and its totals, marks kept
+								</button>
+								{#if showExcludedStudents}
+									<ul class="list-unstyled mb-0 mt-2">
+										{#each excludedStudents as student (student.id)}
+											<li class="d-flex align-items-center justify-content-between py-1">
+												<span>{student.name} <span class="text-muted">{student.studentId}</span></span>
+												<button
+													class="btn btn-sm btn-outline-primary"
+													onclick={() => setStudentExcluded(student.id, false)}
+													aria-label={`Include ${student.name} in this cohort view`}
+												>
+													<i class="bi bi-eye me-1"></i>Include
+												</button>
+											</li>
+										{/each}
+									</ul>
+								{/if}
+							</div>
+						{/if}
 					</div>
 				</div>
 			</div>

@@ -68,6 +68,17 @@ export function getMarkSummary(assessment, marks = {}) {
   return { total, hasMarks, isComplete, maximum, percentage: isComplete ? total / maximum * 100 : null, allocationMismatch, invalidCategories };
 }
 
+// Percentage for class totals, where a missing mark counts as zero: no evaluation scores 0, and a
+// partly marked assessment scores what was given out of the full maximum. Returns null only for
+// data that cannot be scored (no maximum, an invalid mark, or a total above the maximum).
+export function getPercentageWithMissingAsZero(summary, maximum) {
+  if (summary?.isComplete) return summary.percentage;
+  if (!(maximum > 0)) return null;
+  if (!summary) return 0;
+  if (summary.invalidCategories?.length || !Number.isFinite(summary.total) || summary.total > maximum) return null;
+  return summary.total / maximum * 100;
+}
+
 export const DEFAULT_MARK_RANGES = Object.freeze([
   { color: 'red', lowerPercentage: 0, upperPercentage: 40, grade: 'F', label: 'Fail' },
   { color: 'orange', lowerPercentage: 40, upperPercentage: 50, grade: 'D', label: 'Pass' },
