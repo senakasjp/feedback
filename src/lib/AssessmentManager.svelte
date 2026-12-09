@@ -196,6 +196,18 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	let showColumnDropdown = $state(false);
 	let columnDropdownContainer = $state<HTMLElement | null>(null);
 
+	function isColumnShown(columnId: string): boolean {
+		const option = exportColumnOptions.find(column => column.id === columnId);
+		return !option || !isColumnHidden(hiddenColumnsSet, option.label, option.aliases || []);
+	}
+
+	// An assessment counts in totals and grades only while one of its columns is selected.
+	function isAssessmentSelected(assessmentId: string): boolean {
+		return isColumnShown(`column-${assessmentId}-marks`) || isColumnShown(`column-${assessmentId}-weight`);
+	}
+
+	let selectedAssessments = $derived(assessments.filter(assessment => isAssessmentSelected(assessment.id)));
+
 	function getHiddenColumnsMap() {
 		const map = new Map<string, string>();
 		if (!hiddenColumnsInput) {
@@ -424,7 +436,8 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		const summaryByStudent = {};
 		const gradeByStudent = {};
 		const maxRawMarksByAssessment = {};
-		const weightCarryingAssessments = markingAssessments.filter(assessment => Number.isFinite(assessment?.weight) && assessment.weight > 0);
+		const countedIds = new Set(selectedAssessments.map(assessment => assessment.id));
+		const weightCarryingAssessments = markingAssessments.filter(assessment => countedIds.has(assessment.id) && Number.isFinite(assessment?.weight) && assessment.weight > 0);
 		const weightCarryingCount = weightCarryingAssessments.length;
 
 		for (const assessment of markingAssessments) {
@@ -451,6 +464,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 
 				marksByAssessment[assessmentId] = marksResult;
 
+				const counted = countedIds.has(assessmentId);
 				let weightedResult = null;
 				if (marksResult?.isComplete && marksResult.percentage !== null && Number.isFinite(assessment.weight) && assessment.weight > 0) {
 					const weightedMarks = (marksResult.percentage / 100) * assessment.weight;
@@ -458,12 +472,14 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 						weightedMarks: weightedMarks,
 						displayValue: weightedMarks.toFixed(1)
 					};
-					totalWeightedMarks += weightedMarks;
-					hasAnyMarks = true;
-					assessmentsWithMarks += 1;
+					if (counted) {
+						totalWeightedMarks += weightedMarks;
+						hasAnyMarks = true;
+						assessmentsWithMarks += 1;
+					}
 				}
 
-				if (Number.isFinite(assessment?.weight) && assessment.weight > 0) {
+				if (counted && Number.isFinite(assessment?.weight) && assessment.weight > 0) {
 					totalWeight += assessment.weight;
 				}
 
@@ -1798,7 +1814,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											id="columnSelectorDropdown"
 											aria-expanded={showColumnDropdown}
 											aria-haspopup="true"
-											title="Choose which columns should be hidden in exports"
+											title="Choose which columns to show and count"
 											onclick={toggleColumnDropdown}
 										>
 											<i class="bi bi-columns-gap me-1"></i>Select Columns
@@ -1810,15 +1826,15 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											aria-hidden={!showColumnDropdown}
 											style="min-width: 260px; max-height: 320px; overflow-y: auto; z-index: 1100;"
 										>
-											<p class="text-muted small mb-2">Check the columns you want to hide.</p>
+											<p class="text-muted small mb-2">Tick the columns to show. Totals and grades use only the ticked assessments.</p>
 										{#each exportColumnOptions as column, index (column.id)}
 											<div class="form-check mb-2">
 												<input
 													class="form-check-input"
 													type="checkbox"
 													id={`column-hide-${column.id}`}
-													checked={isColumnHidden(hiddenColumnsSet, column.label, column.aliases || [])}
-													onchange={(event) => handleColumnCheckboxChange(column.label, (event.target as HTMLInputElement).checked)}
+													checked={!isColumnHidden(hiddenColumnsSet, column.label, column.aliases || [])}
+													onchange={(event) => handleColumnCheckboxChange(column.label, !(event.target as HTMLInputElement).checked)}
 												>
 												<label class="form-check-label small" for={`column-hide-${column.id}`}>
 													{column.label}
@@ -1864,29 +1880,36 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											<th scope="col" class="sticky-top">
 												<i class="bi bi-person me-2"></i>Student
 											</th>
-								{#each assessments as assessment (assessment.id)}
-												<th scope="col" class="text-center sticky-top" colspan="2">
+								{#each selectedAssessments as assessment (assessment.id)}
+												<th scope="col" class="text-center sticky-top" colspan={Number(isColumnShown(`column-${assessment.id}-marks`)) + Number(isColumnShown(`column-${assessment.id}-weight`))}>
 													<div class="d-flex flex-column align-items-center">
 														<i class="bi bi-clipboard-check me-1"></i>
 														<span>{assessment.name}</span>
 													</div>
 												</th>
 											{/each}
+											{#if isColumnShown('column-total-percentage')}
 											<th scope="col" class="text-center sticky-top">
 												<i class="bi bi-calculator me-1"></i>Total
 											</th>
+											{/if}
+											{#if isColumnShown('column-final-grade')}
 											<th scope="col" class="text-center sticky-top">
 												<i class="bi bi-award me-1"></i>Final Grade
 											</th>
+											{/if}
 										</tr>
 										<tr>
 											<th scope="col" class="sticky-top">
 												<!-- Empty for student column -->
 											</th>
-{#each assessments as assessment (assessment.id)}
+{#each selectedAssessments as assessment (assessment.id)}
+												{#if isColumnShown(`column-${assessment.id}-marks`)}
 												<th scope="col" class="text-center sticky-top">
 													<small class="text-muted">Marks</small>
 												</th>
+												{/if}
+												{#if isColumnShown(`column-${assessment.id}-weight`)}
 												<th scope="col" class="text-center sticky-top">
 													{#if editingWeight[assessment.id]}
 														<div class="d-flex align-items-center justify-content-center gap-1">
@@ -1940,13 +1963,18 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
       </div>
 													{/if}
 												</th>
+												{/if}
 											{/each}
+											{#if isColumnShown('column-total-percentage')}
 											<th scope="col" class="text-center sticky-top">
 												<small class="text-muted">Total</small>
 											</th>
+											{/if}
+											{#if isColumnShown('column-final-grade')}
 											<th scope="col" class="text-center sticky-top">
 												<small class="text-muted">Grade</small>
 											</th>
+											{/if}
 										</tr>
 									</thead>
 									<tbody>
@@ -1995,12 +2023,13 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 														</div>
 													</div>
 												</td>
-								{#each assessments as assessment (assessment.id)}
+								{#each selectedAssessments as assessment (assessment.id)}
 									{@const marks = getStudentMarks(student.id, assessment.id)}
 									{@const weighted = getWeightedMarks(student.id, assessment.id)}
 									{@const maxRawMarks = getMaxPossibleRawMarks(assessment.id)}
 									{@const barPercentage = marks?.percentage ?? 0}
 									<!-- Marks Column -->
+									{#if isColumnShown(`column-${assessment.id}-marks`)}
 									<td class="align-middle text-center">
 										{#if marks}
 											{#if marks.hasMarks}
@@ -2014,7 +2043,9 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 											<span class="text-muted small">No marks</span>
 										{/if}
 									</td>
+									{/if}
 													<!-- Weight Percentage Column (showing proportional bar and weighted value) -->
+													{#if isColumnShown(`column-${assessment.id}-weight`)}
 													<td class="align-middle text-center">
 														<div class="d-flex flex-column align-items-center gap-2">
 															<!-- Proportional Bar (representing calculated marks) -->
@@ -2041,8 +2072,10 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 															</div>
 														</div>
 													</td>
+													{/if}
     {/each}
 												<!-- Total Column -->
+												{#if isColumnShown('column-total-percentage')}
 												<td class="align-middle text-center">
 													{#if finalSummary.isComplete && finalSummary.percentage !== null}
 														<span class="badge bg-success-subtle text-success fw-semibold">
@@ -2052,7 +2085,9 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 														<span class="text-muted">N/A</span>
 													{/if}
 												</td>
+												{/if}
 									<!-- Grades Column -->
+									{#if isColumnShown('column-final-grade')}
 									<td class="align-middle text-center">
 										{#if finalGrade !== "N/A"}
 											{@const gradeColor = getGradeColor(finalGrade)}
@@ -2063,6 +2098,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 														<span class="text-muted">N/A</span>
 													{/if}
 												</td>
+												{/if}
 											</tr>
 										{/each}
 									</tbody>
@@ -2075,7 +2111,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 
 			<!-- Performance Highlights Cards for Each Assessment -->
 			<div class="performance-highlights-grid mt-4">
-				{#each assessments as assessment (assessment.id)}
+				{#each selectedAssessments as assessment (assessment.id)}
 					{@const highlights = getAssessmentPerformanceHighlights(assessment.id)}
 					{#if highlights.highestPerformers.length > 0 || highlights.mediumPerformers.length > 0 || highlights.needsSupport.length > 0}
 						<div class="performance-highlight-card">
