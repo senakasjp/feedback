@@ -8157,14 +8157,15 @@ function moveParagraphDown(paragraphId, displayIndex, groupParagraphs) {
 									}
 								}}
 								excludedStudentIds={currentSubject?.excludedStudentIds || []}
-								onUpdateExcludedStudents={(excludedStudentIds) => {
-									if (currentSubject) {
-										const subjectIndex = subjects.findIndex(subject => subject.id === currentSubject.id);
-										if (subjectIndex === -1) return;
-										subjects[subjectIndex] = { ...subjects[subjectIndex], excludedStudentIds };
-										currentSubject = subjects[subjectIndex];
-										saveSubjects();
-									}
+								savedHiddenColumns={currentSubject?.hiddenColumns || ''}
+								savedStudentOrder={currentSubject?.studentOrder || []}
+								onUpdateSubjectSettings={(settings, forSubjectId) => {
+									const targetId = forSubjectId || currentSubject?.id;
+									const subjectIndex = subjects.findIndex(subject => subject.id === targetId);
+									if (subjectIndex === -1) return;
+									subjects[subjectIndex] = { ...subjects[subjectIndex], ...settings };
+									if (currentSubject?.id === targetId) currentSubject = subjects[subjectIndex];
+									saveSubjects();
 								}}
 								showAddAssessment={showAddAssessment}
 								newAssessmentName={newAssessmentName}
