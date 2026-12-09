@@ -77,7 +77,9 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
     onDeleteAssessment,
     onBack,
 		excludedStudentIds = [],
-		onUpdateExcludedStudents,
+		savedHiddenColumns = '',
+		savedStudentOrder = [],
+		onUpdateSubjectSettings,
 		showAddAssessment = false,
 		newAssessmentName = '',
 		onAddAssessment,
@@ -94,7 +96,9 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
     onDeleteAssessment?: (assessment: Assessment) => void;
     onBack?: () => void;
 		excludedStudentIds?: string[];
-		onUpdateExcludedStudents?: (studentIds: string[]) => void;
+		savedHiddenColumns?: string;
+		savedStudentOrder?: string[];
+		onUpdateSubjectSettings?: (settings: Record<string, unknown>, forSubjectId?: string) => void;
 		showAddAssessment?: boolean;
 		newAssessmentName?: string;
 		onAddAssessment?: (name: string) => void;
@@ -135,7 +139,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	function setStudentExcluded(studentId: string, exclude: boolean) {
 		const next = excludedStudentIds.filter(id => id !== studentId);
 		if (exclude) next.push(studentId);
-		onUpdateExcludedStudents?.(next);
+		onUpdateSubjectSettings?.({ excludedStudentIds: next });
 	}
 	let lastEvaluationLoadSignature = '';
 	let evaluationLoadRequestId = 0;
@@ -143,6 +147,15 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 	let tempWeightValue = $state(''); // Temporary value while editing
 	let hiddenColumnsInput = $state('');
 	let hiddenColumnsSet = $derived(buildHiddenColumnSet(hiddenColumnsInput));
+	// Restore the last column choice whenever a subject is opened.
+	let columnsRestoredForSubject = null;
+	$effect(() => {
+		if (subjectId !== columnsRestoredForSubject) {
+			columnsRestoredForSubject = subjectId;
+			hiddenColumnsInput = savedHiddenColumns;
+		}
+	});
+	let saveColumnsTimer = null;
 	let studentSummaryCache = $derived.by(() => buildStudentSummaryCache());
 	let exportColumnOptions = $derived(
 		(() => {
@@ -251,6 +264,11 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		}
 
 		hiddenColumnsInput = Array.from(entries.values()).join(', ');
+		// One save after a burst of ticks: each save rewrites the whole data file.
+		clearTimeout(saveColumnsTimer);
+		const value = hiddenColumnsInput;
+		const forSubject = subjectId;
+		saveColumnsTimer = setTimeout(() => onUpdateSubjectSettings?.({ hiddenColumns: value }, forSubject), 600);
 	}
 
 	function toggleColumnDropdown(event: MouseEvent) {
@@ -369,7 +387,10 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		}
 		
 		studentEvaluations = evaluations;
-		loadedStudentsWithMarks = studentsWithData;
+		// Restore the last saved order; students not in it keep their usual place at the end.
+		const savedRank = new Map(savedStudentOrder.map((id, position) => [id, position]));
+		const unranked = Number.MAX_SAFE_INTEGER;
+		loadedStudentsWithMarks = studentsWithData.sort((a, b) => (savedRank.get(a.id) ?? unranked) - (savedRank.get(b.id) ?? unranked));
 		
 		// Debug logging
 		console.log('=== STUDENT EVALUATIONS LOADED ===');
@@ -1587,6 +1608,7 @@ import { buildHiddenColumnSet, isColumnHidden, normalizeColumnLabel } from '../u
 		const j = list.findIndex(student => student.id === b.id);
 		[list[i], list[j]] = [list[j], list[i]];
 		loadedStudentsWithMarks = list;
+		onUpdateSubjectSettings?.({ studentOrder: list.map(student => student.id) }, subjectId);
 		// Reset reordering flag after a brief delay for visual feedback
 		setTimeout(() => isReordering = false, 200);
 	}
